@@ -30,7 +30,7 @@ def test_py39_syntax_and_future_import(path):
 
 def test_ci_workflow_details():
     t = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
-    for k in ("ubuntu-latest", "macos-latest", '"3.9"', '"3.12"', "apt-get install -y zsh",
+    for k in ("ubuntu-24.04", "macos-latest", '"3.9"', '"3.12"', "apt-get install -y zsh",
               ".[dev]", "python3 -m pytest -q"):
         assert k in t, k
     assert "GOBLIN_TIMING=" not in t and "GOBLIN_TIMING:" not in t
