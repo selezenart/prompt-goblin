@@ -45,6 +45,10 @@ def base_env(tmp: Path, with_stub: bool = True) -> dict:
         "XDG_DATA_HOME": str(tmp / "data"),
         "USELESS_FRIENDS_EVENTS": str(tmp / "events.jsonl"),
         "STUB_LOG": str(tmp / "stub.log"),
+        # git must never walk up from the temp dir into a real repo
+        "GIT_CEILING_DIRECTORIES": str(tmp),
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": os.devnull,
     }
     return env
 
@@ -96,7 +100,9 @@ class Session:
             rcf.write_text(rc)
             cmd = os.environ.get("GOBLIN_TEST_BASH") or shutil.which("bash")
             argv = ["--noprofile", "--rcfile", str(rcf), "-i"]
-        self.child = pexpect.spawn(cmd, argv, env=env, encoding="utf-8",
+        workdir = self.tmp / "work"
+        workdir.mkdir(parents=True, exist_ok=True)
+        self.child = pexpect.spawn(cmd, argv, env=env, cwd=str(workdir), encoding="utf-8",
                                    timeout=timeout, dimensions=(24, 200))
         self.child.delaybeforesend = 0.02
         self.wait_prompt()

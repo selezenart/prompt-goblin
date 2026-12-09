@@ -1,1 +1,1 @@
-fail: 1 medium finding open: the zsh hook functions run under the user's options (no `emulate -L zsh`), so with `ksharrays` the first argument is sent as w1 in argv and logged, which breaks SOW §8 (see review.md)
+fail: 1 high finding open: tests/test_r2_extra.py:43 runs `git commit` in the real repo (pty Session has no cwd). 10 empty `s3cr3tB` commits are already on build/round-2 and must be removed by the owner before any push (see review.md)

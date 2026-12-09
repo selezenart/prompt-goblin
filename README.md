@@ -135,6 +135,7 @@ Environment: `GOBLIN_PLACEMENT=default|none` (set before the `eval`), `NO_COLOR`
 - bash older than 5 measures command duration with 1 second resolution.
 - If you set `TMOUT` after the `eval`, it overrides the goblin's, and the goblin's `TRAPALRM` would swallow your auto-logout. Put the `eval` last.
 - On NFS homes (common at 42), log lines from shells writing at the same moment may rarely interleave. Readers skip malformed lines.
+- Commands the shell doesn't know by name (`./a.out`, a typo, a password typed by mistake) are logged with `name: null`. Their exit code still sets the mood.
 - `goblin ...` commands never trigger a snort or change the mood by themselves.
 - A `PROMPT_COMMAND` or theme that rebuilds `PS1` after the goblin drops the prefix. Use `GOBLIN_PLACEMENT=none`.
 
