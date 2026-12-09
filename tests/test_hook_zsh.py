@@ -1,6 +1,7 @@
 """pty tests for the zsh hook, using the stub goblin (never the real CLI)."""
 from __future__ import annotations
 
+import re
 import shutil
 
 import pytest
@@ -153,12 +154,14 @@ def test_hook_does_not_leave_options_changed(tmp_path):
 def test_empty_enter_resets_idle_clock(tmp_path):
     with Session(tmp_path, idle_s=1) as s:
         import time
-        time.sleep(1.3)
+        time.sleep(3.2)
         s.enter()
         s.run("true")
         calls = s.stub_calls()
         pr = [c for c in calls if c.startswith("prompt ") and "--exit=0" in c][-1]
-        assert "--idle-s=0" in pr
+        idle = int(re.search(r"--idle-s=(\d+)", pr).group(1))
+        # Without the reset this would be >= 3. Whole-second clock: allow slow runners.
+        assert idle < 3, pr
 
 
 @pytest.mark.parametrize("word", ["hunter2*", "pa?ss", "pw[1", "=secret", "hunter2xyz"])
