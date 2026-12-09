@@ -12,6 +12,8 @@ _DEF_ALIASES = ("gc", "gcm")
 def _num(v, default):
     if isinstance(v, bool) or not isinstance(v, (int, float)):
         return default
+    if v != v or v in (float("inf"), float("-inf")) or v <= 0:
+        return default
     return v
 
 
@@ -39,7 +41,7 @@ class Cfg(object):
         show = d.get("show_exit_badge", True)
         return cls(
             _num(d.get("idle_minutes"), 10) * 60,
-            int(_num(d.get("mood_decay_prompts"), 3)),
+            int(_num(d.get("mood_decay_prompts"), 3)) or 3,
             _strset(d.get("happy_commands"), _DEF_HAPPY),
             _strset(d.get("commit_aliases"), _DEF_ALIASES),
             show if isinstance(show, bool) else True,

@@ -503,6 +503,7 @@ events.maybe_trim()
 
 ## 15. Decisions (owner, 2026-12-09)
 
+- **Q1b** (owner, after round 2 review) w1/w2 are sent only when the shell recognises w1 (zsh `$+commands/aliases/functions/builtins/reswords`, bash `type -t`), checked in preexec; otherwise empty and `name: null`, whatever the exit code. Exit 127 stays as a backstop. Wins over any older text here.
 - **Q1** Exit 127: the hook sends empty w1 and w2; the engine treats it as an unknown command (sad); `record` writes `command.name: null`.
 - **Q2** `requires-python >= 3.9`; lower it to 3.8 if T02 shows 3.8 on the 42 machines. The code stays 3.8-safe.
 - **Q3** Panic and sad win over snort. Snort shows only when the classified mood is ok, happy or love; the wake is consumed either way.

@@ -4,6 +4,8 @@ from __future__ import annotations
 import json
 import os
 
+from . import mood
+
 DEFAULT_CONFIG = {
     "idle_minutes": 10,
     "mood_decay_prompts": 3,
@@ -24,7 +26,7 @@ DEFAULT_STATE = {
     "last_segment": "",
 }
 
-_MOODS = ("ok", "happy", "love", "sad", "panic", "sleepy")
+_MOODS = tuple(m for m in mood.MOODS if m != "snort")
 _VERSION = 1
 _seq = [0]
 
@@ -96,7 +98,7 @@ def atomic_write_json(path, obj):
     """Write compact JSON to a unique 0600 temp file, then os.replace. Raises on failure."""
     ensure_private_dir(os.path.dirname(path))
     _seq[0] += 1
-    tmp = "%s.%d.%d.tmp" % (path, os.getpid(), _seq[0])
+    tmp = "%s.%d.%d.%s.tmp" % (path, os.getpid(), _seq[0], os.urandom(4).hex())
     data = json.dumps(obj, ensure_ascii=False, separators=(",", ":")) + "\n"
     fd = os.open(tmp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
     try:

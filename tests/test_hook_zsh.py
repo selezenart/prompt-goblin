@@ -63,7 +63,7 @@ def test_placement_none_leaves_rprompt(tmp_path):
         s.run("true")
         out = s.run("print -r -- RP=$RPROMPT")
         assert "RP=R>" in out
-        assert "[G:ok]" not in out.replace("SEG", "")
+        assert "[G:ok]" not in out
 
 
 def test_no_setopt_changes(tmp_path):
@@ -109,6 +109,78 @@ def test_exit_127_sends_empty_words(tmp_path):
 
 def test_rmrf_flag_passed(tmp_path):
     with Session(tmp_path) as s:
-        s.run("rm -rf /nonexistent-goblin-test-dir")
+        s.run("rm -rf %s/nonexistent-goblin-test-dir" % tmp_path)
         calls = s.stub_calls()
         assert any(c.startswith("prompt ") and "--rmrf" in c for c in calls)
+
+
+HOSTILE = "setopt ksharrays shwordsplit globsubst nounset\n"
+
+
+def test_hostile_options_keep_words_and_secret_out_of_argv(tmp_path):
+    # a real `mysql` so the command does not exit 127 (which would clear w1)
+    fake = tmp_path / "bin" / "mysql"
+    fake.parent.mkdir(parents=True, exist_ok=True)
+    fake.write_text("#!/bin/sh\nexit 0\n")
+    fake.chmod(0o755)
+    with Session(tmp_path, rc_before_hook=HOSTILE) as s:
+        s.run("mysql -pS3cret db")
+        s.run("git commit -m x")
+        calls = s.stub_calls()
+        log = "\n".join(calls)
+        assert "S3cret" not in log
+        assert any(c.startswith("record ") and "--w1=mysql " in c + " " for c in calls)
+        assert any(c.startswith("prompt ") and "--w1=mysql " in c + " " for c in calls)
+        assert any(c.startswith("prompt ") and "--w1=git --w2=commit" in c for c in calls)
+
+
+def test_hostile_options_rmrf_and_127(tmp_path):
+    with Session(tmp_path, rc_before_hook=HOSTILE) as s:
+        s.run("rm -rf %s/nope" % tmp_path)
+        s.run("hunter2xyz")
+        calls = s.stub_calls()
+        assert any(c.startswith("prompt ") and "--rmrf" in c for c in calls)
+        assert "hunter2xyz" not in "\n".join(calls)
+
+
+def test_hook_does_not_leave_options_changed(tmp_path):
+    with Session(tmp_path, rc_before_hook=HOSTILE) as s:
+        s.run("true")
+        out = s.run("print -r -- KSH=${options[ksharrays]} SW=${options[shwordsplit]}")
+        assert "KSH=on" in out and "SW=on" in out
+
+
+def test_empty_enter_resets_idle_clock(tmp_path):
+    with Session(tmp_path, idle_s=1) as s:
+        import time
+        time.sleep(1.3)
+        s.enter()
+        s.run("true")
+        calls = s.stub_calls()
+        pr = [c for c in calls if c.startswith("prompt ") and "--exit=0" in c][-1]
+        assert "--idle-s=0" in pr
+
+
+@pytest.mark.parametrize("word", ["hunter2*", "pa?ss", "pw[1", "=secret", "hunter2xyz"])
+def test_unknown_word_sends_no_w1(tmp_path, word):
+    with Session(tmp_path) as s:
+        s.run(word)
+        calls = s.stub_calls()
+        log = "\n".join(calls)
+        assert "hunter2" not in log and "secret" not in log and "pa?ss" not in log and "pw[" not in log
+        rec = [c for c in calls if c.startswith("record ")][-1]
+        assert "--w1= " in rec + " " and "--w2=" in rec
+
+
+def test_known_words_still_sent(tmp_path):
+    fake = tmp_path / "bin" / "make"
+    fake.parent.mkdir(parents=True, exist_ok=True)
+    fake.write_text("#!/bin/sh\nexit 0\n")
+    fake.chmod(0o755)
+    rc = "alias gg='true'\nmyfn() { true; }\n"
+    with Session(tmp_path, rc_extra=rc) as s:
+        for line in ("make", "gg", "myfn", "echo hi"):
+            s.run(line)
+        log = "\n".join(s.stub_calls())
+        for w in ("make", "gg", "myfn", "echo"):
+            assert "--w1=%s " % w in log + " "

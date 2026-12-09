@@ -1,0 +1,1 @@
+fail: 1 medium finding open: the zsh hook functions run under the user's options (no `emulate -L zsh`), so with `ksharrays` the first argument is sent as w1 in argv and logged, which breaks SOW §8 (see review.md)

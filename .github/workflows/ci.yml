@@ -38,9 +38,5 @@ jobs:
       - name: Run tests
         run: python3 -m pytest -q
 
-      # macOS ships bash 3.2 at /bin/bash; make the bash hook tests use it.
-      - name: Bash hook tests with /bin/bash 3.2 (macOS)
-        if: runner.os == 'macOS'
-        run: |
-          /bin/bash --version | head -1
-          PATH="/bin:$PATH" python3 -m pytest -q -k bash || [ $? -eq 5 ]
+      # TODO(T09): add a macOS step that runs the bash hook tests against the real
+      # bash 3.2: GOBLIN_TEST_BASH=/bin/bash python3 -m pytest -q <the T09 bash hook test files>

@@ -4,6 +4,8 @@ from __future__ import annotations
 import json
 import os
 
+from . import state
+
 SOURCE = "prompt-goblin"
 MAX_LINE_BYTES = 4095
 TRIM_AT_BYTES = 1_048_576
@@ -61,21 +63,13 @@ def make_line(event, data, ts=None):
         keep = max(0, keep - max(1, len(line) - MAX_LINE_BYTES))
 
 
-def _ensure_dir(d):
-    if d and not os.path.isdir(d):
-        try:
-            os.makedirs(d, mode=0o700, exist_ok=True)
-        except FileExistsError:
-            pass
-
-
 def append_event(event, data, path=None):
     try:
         line = make_line(event, data)
         if line is None:
             return False
         path = path or events_path()
-        _ensure_dir(os.path.dirname(path))
+        state.ensure_private_dir(os.path.dirname(path))
         fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
         try:
             st = os.fstat(fd)

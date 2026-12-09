@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import os
 import subprocess
-from typing import List, Optional
 
 
 def is_commit(w1: str, w2: str, exit_code: int, aliases: "List[str]") -> bool:
@@ -37,7 +36,7 @@ def _git(args: "List[str]", cwd: "Optional[str]", timeout: float) -> "Optional[s
 
 def head_commit(cwd: "Optional[str]" = None, timeout: float = 2.0) -> "Optional[dict]":
     """Return {repo, branch, hash, message} for HEAD, or None on any problem."""
-    log = _git(["log", "-1", "--format=%h%x00%s"], cwd, timeout)
+    log = _git(["-c", "log.showSignature=false", "log", "-1", "--no-show-signature", "--format=%h%x00%s"], cwd, timeout)
     if log is None:
         return None
     h, sep, subject = log.rstrip("\r\n").partition("\x00")
