@@ -1,0 +1,37 @@
+# prompt-goblin - workspace entry
+
+A tiny goblin face in the shell prompt that reacts to exit codes, commands and idle time, and writes the shared `useless-friends` event log. Leaves as: a pipx-installable Python package (this repo).
+
+## Where things live
+
+| Path | What it holds |
+|---|---|
+| `00_brief/` | the SOW (what we build, for whom, constraints) |
+| `01_architecture/` | architect → `output/design.md`, `output/tasks.md` |
+| `02_build/` | implementers → code at repo root + one note per task in `output/` |
+| `03_review/` | reviewer → `output/review.md` (runs in parallel with 04) |
+| `04_test/` | tester → `output/test-report.md` (runs in parallel with 03) |
+| `_tools/` | scripts; `python3 -I _tools/links.py` checks every link and input path |
+| `src/`, `tests/`, `pyproject.toml` | the product code (created in 02) |
+
+Deliberate break from ICM layout: product code lives at the repo root, not in `02_build/output/`, because pipx, pytest and CI expect it there. `02_build/output/` holds only task notes.
+
+## Route by what just happened
+
+| If | Go to | Then stop at |
+|---|---|---|
+| starting, or the SOW changed | [01_architecture](01_architecture/CONTEXT.md) | owner approves design + tasks |
+| design approved | [02_build](02_build/CONTEXT.md), one implementer per task | task tests green |
+| a build round finished | [03_review](03_review/CONTEXT.md) + [04_test](04_test/CONTEXT.md) in parallel | both `check.md` say pass |
+| review or tests failed | back to 02 with the findings file | re-run 03 + 04; after 3 rounds ask the owner |
+| asked for status | scan `*/output/` and every `check.md` | report what exists |
+
+## Current state
+
+- 00_brief: SOW rev. 2.1 approved by owner, 2026-12-09.
+- 01_architecture: approved 2026-12-09 (`01_architecture/output/check.md` = pass).
+- 02_build: round 1 done 2026-12-09 (T01 scaffold, T18 README draft; notes in `02_build/output/`). Next: round 2 (T03, T04, T05, T07, T13, T14, T17). T02 (42-machine env check) waits for the owner. Known broken link: `docs/goblin.gif` until the owner records it.
+
+## The one rule
+
+Nothing moves to the next stage until the last one's check passes. Agents never push or merge; the owner does.

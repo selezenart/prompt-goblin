@@ -1,0 +1,190 @@
+# prompt-goblin: tasks (SOW rev. 2, milestones 1–4)
+
+Read `design.md` first. Section refs like "design §6.1" point into it.
+
+**Common setup** (every task, from the repo root, after T01 exists):
+`python3 -m venv .venv && . .venv/bin/activate && python3 -m pip install -e '.[dev]'`
+All acceptance commands assume that venv is active.
+
+**Rules:**
+- A task edits only the files it OWNS. A task that needs a change in another file writes it as a request in its note.
+- Each task leaves a note in `02_build/output/Tnn.md`: what was done, test output summary, open points.
+- Hook tests skip cleanly (`pytest.skip`) when `zsh`/`bash` or `pexpect` is missing. They never fail for that reason.
+- Python: 3.9 syntax, 3.8-safe APIs, `from __future__ import annotations` (design §2).
+
+---
+
+## Milestone 1: mood engine, `goblin prompt`, zsh hook, timing gate
+
+### T01 Scaffold the package (S)
+- Goal: an installable package with an empty `__init__.py`, the entry point `goblin = prompt_goblin.cli:main`, package-data `hooks/*.sh`, extras `dev = ["pytest", "pexpect"]`, `requires-python >= 3.9` and pytest `pythonpath = ["src"]`. The LICENSE is MIT. A placeholder `cli.py` has `main()` that returns 0.
+- Owns: `pyproject.toml`, `src/prompt_goblin/__init__.py`, `src/prompt_goblin/cli.py` (placeholder), `src/prompt_goblin/hooks/.gitkeep`, `LICENSE`, `.gitignore`, `tests/conftest.py`.
+- `conftest.py` provides an autouse fixture that points `XDG_STATE_HOME`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `USELESS_FRIENDS_EVENTS` at `tmp_path`, so tests never touch the real home.
+- Depends on: none. parallel: yes
+- Acceptance: `python3 -m pip install -e '.[dev]' && goblin; echo "exit=$?"` prints only `exit=0`, and `python3 -m pytest -q` exits 0 or 5 (no tests yet).
+
+### T02 Environment check on a 42 machine (S, needs-owner: yes)
+- Goal: record the facts the design depends on. Collect the output of `python3 --version`, `zsh --version`, `bash --version`, `pipx --version || python3 -m pip --version`, `df -T ~ || stat -f ~` (NFS?), `echo $TMOUT`, `grep -n TMOUT /etc/zshrc /etc/zsh/* 2>/dev/null`, and `git --version`.
+- Owns: `02_build/output/T02-env.md`.
+- Depends on: none. parallel: yes
+- Acceptance: the file exists and answers Q2 (Python minimum). If Python is < 3.9, the owner decides on `requires-python`.
+
+### T03 Mood engine (M)
+- Goal: `mood.py` exactly as in design §3.1 and §5. It is pure, with no imports besides builtins/`__future__`.
+- Owns: `src/prompt_goblin/mood.py`, `tests/test_mood.py`.
+- Tests must cover: every row of the mood table; precedence combinations (rm -rf + exit 0 → panic, failed git commit → sad, norminette 0 → happy, 139 → panic, 127 → sad, 137 → sad); signal exits 130/146/148 (no change, no decay, no badge); decay with decay=3 (sad visible on 3 prompts, 4th prompt… exactly per §5.2) and re-trigger resetting the age; `--no-cmd` idle → sleepy display, nothing persisted; snort after the idle gap and after a persisted sleepy only when the classified mood is ok/happy/love (command mood persisted), while panic/sad after idle display at once with no later snort (Q3); exit 127 with empty w1 → sad (Q1); the `goblin` neutral rule; commit aliases and `git push`; badge with `show_exit_badge` false.
+- Depends on: T01. parallel: yes (with T04, T05)
+- Acceptance: `python3 -m pytest tests/test_mood.py -q` passes, and `python3 -I -c "import sys; sys.path.insert(0,'src'); import prompt_goblin.mood; print('typing' in sys.modules, 'dataclasses' in sys.modules)"` prints `False False`.
+
+### T04 Faces and rendering (S)
+- Goal: `faces.py` per design §3.2. Faces from the SOW §4 table, colours, pet/feed lines, zsh/bash wrapping and escaping, and `render_plain`.
+- Owns: `src/prompt_goblin/faces.py`, `tests/test_faces.py`.
+- Tests: the exact output for each mood in zsh and in bash, with and without colour; badge placement; `%` doubled in zsh; `\ $ `` ` `` escaped in bash; an unknown mood falls back to `ok`.
+- Depends on: T01. parallel: yes
+- Acceptance: `python3 -m pytest tests/test_faces.py -q`
+
+### T05 State and config cache I/O (M)
+- Goal: `state.py` per design §3.3 and §4.1–4.2. Includes `DEFAULT_CONFIG`/`DEFAULT_STATE`, the XDG paths (relative values ignored), 0700 folders, atomic writes without `tempfile`, and reads that never raise.
+- Owns: `src/prompt_goblin/state.py`, `tests/test_state.py`.
+- Tests: missing, corrupt, wrong-type and future-`v` files → defaults; the atomic write leaves no temp file behind; folder mode 0700 and file mode 0600; a cache key with a bad type falls back to the default for that key; two processes saving concurrently produce valid JSON.
+- Depends on: T01. parallel: yes
+- Acceptance: `python3 -m pytest tests/test_state.py -q`
+
+### T06 CLI: fast `prompt` path, `init`, catch-all (M)
+- Goal: `cli.py` per design §3.7, §7 and §10; `main` dispatches `prompt` with no argparse import; `init zsh|bash` emits the baked header, then for bash the guarded `bash-preexec.sh` (if the file exists) + `bash.sh`, for zsh `zsh.sh`; `init` reads idle_minutes from `state.read_config_cache()`; Other subcommands exist as argparse stubs that return 0; `GOBLIN_DEBUG` works.
+- Owns: `src/prompt_goblin/cli.py`, `tests/test_cli_prompt.py`, `tests/test_hotpath.py`.
+- Tests: `prompt` output is two lines (escaped segment, then plain segment, design §6 output protocol) for sad/[1], ok, `--no-cmd`, `--shell=bash`; state is updated, and a corrupt state still prints a segment; garbage arguments → empty output and exit 0; `w1` starting with `-` is handled; the hot-path module rule (design §2.1) holds in a fresh `python3 -I` process.
+- Depends on: T03, T04, T05. parallel: yes (with T07)
+- Acceptance: `python3 -m pytest tests/test_cli_prompt.py tests/test_hotpath.py -q` passes, and `goblin prompt --shell=zsh --exit=1 --w1=false --w2= --idle-s=0` prints `[1]` and the sad face on line 1 and `[1] (; _ ;)` with no escapes on line 2.
+
+### T07 zsh hook (core) + pty test helper (L)
+- Goal: `hooks/zsh.sh` per design §6.1, **without** the TMOUT/TRAPALRM block (that is T10): word split, rm scan, preexec/precmd, empty Enter, first prompt `--no-cmd`, placement, `return $ec`, `__goblin_set` + exported `GOBLIN_SEGMENT_PLAIN` (Q6), empty w1/w2 on exit 127 (Q1).
+- Also `tests/shellpty.py`, a pexpect helper: spawns `zsh -i` with a temp `ZDOTDIR`, or `bash --rcfile <tmp> -i`; takes a fixed PS1 marker; accepts a "probe" user precmd/PROMPT_COMMAND that appends `$?` and `$GOBLIN_SEGMENT` to a file; installs a stub `goblin` on PATH that logs argv and prints a fixed two-line segment (escaped, plain).
+- Owns: `src/prompt_goblin/hooks/zsh.sh`, `tests/shellpty.py`, `tests/stub_goblin.sh`, `tests/test_hook_zsh.py`, `tests/test_words_zsh.py`.
+- Tests: `test_words_zsh.py` sources the script with the stub and calls `__goblin_split` non-interactively for the rm/word table in design §6.3, including sudo/env/VAR=x skipping and w2 only for git commit|push; `test_hook_zsh.py` (pty) checks: the segment is set on the first prompt, `false` sends `--exit=1`, and the probe sees `$?`=1 after our precmd, empty Enter makes no goblin call, an existing user precmd/preexec still runs, the RPROMPT prefix is not duplicated after 5 prompts, `GOBLIN_PLACEMENT=none` leaves RPROMPT alone, no `setopt` changes (`setopt` output is the same before and after), argv privacy (`echo s3cr3t-arg && false` → `s3cr3t` never in the stub log), with `goblin` missing from PATH, init output defines nothing; `GOBLIN_SEGMENT_PLAIN` is exported (visible to `env` in a child) and holds line 2; typing `hunter2xyz` (exit 127) → stub log has `--w1=` and `--w2=` empty and never `hunter2xyz`.
+- Depends on: T01 (tests use the stub, not the real CLI). parallel: yes (with T06)
+- Acceptance: `python3 -m pytest tests/test_words_zsh.py tests/test_hook_zsh.py -q`
+
+### T08 Timing gate (S, needs-owner: yes) — go/no-go for M2
+- Goal: `tests/test_timing.py`, skipped unless `GOBLIN_TIMING=1`. It finds the installed `goblin` with `shutil.which` and runs it 5× warm-up then 20× with `--exit=1 --w1=false` in a temp XDG state. It asserts p95 < 50 ms and prints p50/p95.
+- Owner: runs it on a 42 machine after `pipx install .` (home on NFS), plus `python3 -X importtime -c "import prompt_goblin.cli" 2> 02_build/output/T08-importtime.txt`. Records the numbers and the verdict in the note.
+- Owns: `tests/test_timing.py`, `02_build/output/T08-timing.md`.
+- Depends on: T06, T07. parallel: no (gate)
+- Acceptance: `GOBLIN_TIMING=1 python3 -m pytest tests/test_timing.py -q -s` on the 42 machine. The note says GO (p95 < 50 ms) or NO-GO. NO-GO → T08b below, before M2.
+
+### T08b Fallback design (M, only if T08 = NO-GO)
+- Goal: design §11.
+- Owns: `cli.py`, `hooks/zsh.sh`, the related tests.
+- Acceptance: the T06/T07 tests are updated for the one-prompt lag and pass, and T08 is re-run with GO.
+
+## Milestone 2: bash hook, `record`, pet/feed/sleep, idle
+
+### T09 bash hook + vendored bash-preexec (L)
+- Goal: `hooks/bash.sh` per design §6.2, plus a vendored, pinned bash-preexec release >= 0.5.0 (header comment with version + source URL). The bash-preexec MIT notice is appended to LICENSE.
+- Owns: `src/prompt_goblin/hooks/bash.sh`, `src/prompt_goblin/hooks/bash-preexec.sh`, `LICENSE`, `tests/test_words_bash.py`, `tests/test_hook_bash.py`.
+- Tests: the same word/rm table as T07, run under `bash` (and `/bin/bash` 3.2 on macOS when present). The pty tests are the T07 list plus: the user's PROMPT_COMMAND string still runs; the array form still runs (skip if bash < 5.1); the user's own bash-preexec loaded first is not re-sourced; the PS1 prefix is not duplicated when a venv-style prefix is added in front; no "Done"/job lines in the output; bash snort: with a stub that logs `--idle-s`, the value is >= the gap; `GOBLIN_SEGMENT_PLAIN` exported; exit 127 sends empty w1/w2 (Q1), also under bash 3.2.
+- Depends on: T07 (`shellpty.py`, stub). parallel: yes (with T10, T11)
+- Acceptance: `python3 -m pytest tests/test_words_bash.py tests/test_hook_bash.py -q`, and on macOS also `GOBLIN_TEST_BASH=/bin/bash python3 -m pytest tests/test_hook_bash.py -q`
+
+### T10 zsh live sleep (TMOUT / TRAPALRM) (M)
+- Goal: add the live-sleep block of design §6.1 to `zsh.sh`: detection of the user's TMOUT/TRAPALRM/`trap ALRM`, an idempotent trap, `zle reset-prompt`, and a return value of 0.
+- Owns: `src/prompt_goblin/hooks/zsh.sh`, `tests/test_hook_zsh_idle.py`.
+- Tests (pty, stub with `__GOBLIN_IDLE_S=2`): sleepy appears with no keypress (both `GOBLIN_SEGMENT` and `GOBLIN_SEGMENT_PLAIN` updated via `__goblin_set`); the next command's `--idle-s` is >= 2; `sleep 4` typed right after a prompt gives idle-s < 2 (time inside a command does not count); a user TMOUT or TRAPALRM set before the eval → our trap is not installed and their trap still fires; no shell exit on TMOUT.
+- Depends on: T07. parallel: yes (with T09, T11)
+- Acceptance: `python3 -m pytest tests/test_hook_zsh_idle.py tests/test_hook_zsh.py -q`
+
+### T11 CLI: `record` entry (silent), `pet`, `feed`, `sleep` (M)
+- Goal: `record` is an argparse subcommand that parses `--exit --w1 --w2 --duration` and calls a `_record(opts)` that is a no-op until T15. It is fully silent; `pet`/`feed` → `mood.force("love")`, save state, print a cute line; `sleep` → `force("sleepy")`; `prompt` applies the `goblin` neutral rule and the counters (design §7).
+- Owns: `src/prompt_goblin/cli.py`, `tests/test_cli_commands.py`.
+- Tests: `record` with any argv (including garbage) prints nothing and exits 0; pet → state love with age 0, and the next `prompt --w1=goblin` still shows love; sleep → next `--no-cmd` sleepy; the next real command → snort, then the command mood.
+- Depends on: T06. parallel: yes (with T09, T10)
+- Acceptance: `python3 -m pytest tests/test_cli_commands.py tests/test_cli_prompt.py tests/test_hotpath.py -q`
+
+### T12 M2 end-to-end hook tests with the real CLI (M)
+- Goal: pty tests that use the installed real `goblin` (no stub) in both shells.
+- Owns: `tests/test_acceptance_hooks.py`.
+- Tests: AC1: a fresh tmp venv gets `pip install <repo>`; a shell with an rc containing `eval "$(goblin init X)"` shows a face; AC2: `false` → sad + `[1]` on the next prompt; Q3: after an idle gap `false` shows sad at once (no snort), `true` shows snort; `true`×3 → ok on the 3rd; empty Enter changes nothing; AC5 bash snort: `idle_minutes = 0.05` written straight into the cache via `state.write_config_cache`.
+- Depends on: T09, T10, T11. parallel: no
+- Acceptance: `python3 -m pytest tests/test_acceptance_hooks.py -q`
+
+## Milestone 3: shared event log, commit and norminette detection
+
+### T13 Events writer (M)
+- Goal: `events.py` per design §3.5, §4.3 and §9.
+- Owns: `src/prompt_goblin/events.py`, `tests/test_events.py`.
+- Tests: line format (keys, compact, `ts` with offset); `USELESS_FRIENDS_EVENTS` overrides the path; 4095-byte cap with message truncation on a multibyte boundary; oversize non-message → dropped; folder 0700 / file 0600, including fchmod of a loose existing file; `test_parallel_appenders` (2 processes × 500 lines, every line parses, count = 1000); trim: a > 1 MB file → exactly the last 2000 lines; a busy lock (held by another process) → skip; trim while appenders run → the file stays valid JSONL; `read_recent` skips malformed lines, `v: 2` lines and foreign sources.
+- Depends on: T01. parallel: yes (with T14)
+- Acceptance: `python3 -m pytest tests/test_events.py -q`
+
+### T14 Commit detection (S)
+- Goal: `gitinfo.py` per design §3.6 and §8.
+- Owns: `src/prompt_goblin/gitinfo.py`, `tests/test_gitinfo.py`.
+- Tests (tmp git repos; skip if no git): normal commit → repo/branch/hash (7+ hex)/subject; detached HEAD → `"HEAD"`; `--amend` → new hash; a non-repo folder → None; `git` missing from PATH → None; `is_commit` for `git commit`, aliases, non-zero exit and `git status`.
+- Depends on: T01. parallel: yes (with T13)
+- Acceptance: `python3 -m pytest tests/test_gitinfo.py -q`
+
+### T15 Wire `record` and mood events (M)
+- Goal: `_record` per design §8 (command, norminette, commit, `log_commit_messages`, `events=false`, maybe_trim). `prompt` appends a `mood` event on a persisted change (lazy import). pet/feed/sleep emit mood events and may trim.
+- Owns: `src/prompt_goblin/cli.py`, `tests/test_record.py`, `tests/test_acceptance_events.py`.
+- Tests: `test_record.py`: events written per case; `command.name` is null for exit 127 (Q1); a signal exit (130) still writes a command event but no mood event (Q5); no mood event for display-only snort/sleepy (Q4); message null when disabled; nothing when `events=false`; record never creates state.json; `test_hotpath.py` still passes (owned by T06; run it, don't edit it); `test_acceptance_events.py` (pty, real CLI, both shells): AC3: a stub `norminette` on PATH exits 1 → panic + an event with `errors:null`, AC4: `git commit -m x` in a tmp repo → love + a commit event, a nonexistent command (exit 127) → `name:null` and its word nowhere in the log, AC6: two shells commit at the same time → 2 whole lines.
+- Depends on: T11, T12, T13, T14. parallel: no
+- Acceptance: `python3 -m pytest tests/test_record.py tests/test_acceptance_events.py tests/test_hotpath.py -q`
+
+## Milestone 4: config + cache, doctor/status, tests, CI, README
+
+### T16 Config parser and cache compile (M)
+- Goal: `config.py` per design §3.4 and §4.2.
+- Owns: `src/prompt_goblin/config.py`, `tests/test_config.py`.
+- Tests: the SOW §9 example parses the same with tomllib and with the fallback (force the fallback via monkeypatch); comments, `#` inside strings, floats, bad lines → defaults; unknown keys ignored; validation per key; `refresh_cache` rewrites only when `(mtime_ns,size)` changed, writes defaults when config.toml is missing, and repairs a corrupt cache.
+- Depends on: T05. parallel: yes (with T17, T18)
+- Acceptance: `python3 -m pytest tests/test_config.py -q`
+
+### T17 CI workflow (S)
+- Goal: GitHub Actions with a matrix of {ubuntu-latest, macos-latest} × Python {3.9, 3.12}. Ubuntu runs `sudo apt-get install -y zsh`. Steps: install `.[dev]`, then `python3 -m pytest -q`. The timing test stays skipped (no `GOBLIN_TIMING`). On macOS, also run the bash hook tests with `/bin/bash` (3.2).
+- Owns: `.github/workflows/ci.yml`.
+- Depends on: T01. parallel: yes
+- Acceptance: `python3 -c "t=open('.github/workflows/ci.yml').read(); assert all(k in t for k in ('ubuntu-latest','macos-latest','zsh','3.9','pytest'))"` exits 0. Then a first green run on a pushed branch (needs-owner: yes, the owner pushes).
+
+### T18 README (M, needs-owner: yes for the GIF)
+- Goal: README with: an intro; a GIF placeholder `docs/goblin.gif`, which the owner records; install for macOS / 42 Linux (pipx or `python3 -m pip install --user pipx`, `~/.local/bin` on PATH) / WSL (log in the WSL home, never under `/mnt/c`); the rc lines `command -v goblin >/dev/null && eval "$(goblin init zsh)"`, with "put it last"; `GOBLIN_PLACEMENT=none` + recipes for oh-my-zsh, starship (custom module printing the exported `$GOBLIN_SEGMENT_PLAIN`, Q6) and p10k; the config reference; moods table; privacy; known gaps (compound commands, `git -C`, git aliases, IDEs, bash < 5 duration resolution, TMOUT after eval, NFS interleaving, `goblin` commands never snort); event contract v1 copied verbatim from SOW §6.
+- Owns: `README.md`, `docs/` (GIF by the owner).
+- Depends on: none (content from design and SOW). parallel: yes
+- Acceptance: `python3 -c "import re,sys; t=open('README.md').read(); need=['pipx','WSL','starship','p10k','oh-my-zsh','Known gaps','contract v1','GOBLIN_PLACEMENT','GOBLIN_SEGMENT_PLAIN']; m=[n for n in need if n not in t]; sys.exit(str(m) if m else 0)"` exits 0, and the owner adds the GIF.
+
+### T19 CLI: config refresh, `status`, `doctor` (M)
+- Goal: `record` calls `config.refresh_cache()`; `init` calls it too (to bake idle seconds); `status` prints the mood, the last 5 events (`events.read_recent`), the events/config/state paths; `doctor` prints `ok|warn|fail  <check>  <detail>` lines for: `GOBLIN_HOOK` and `GOBLIN_HOOK_SHELL`, folder/file writability and modes (0700/0600), `goblin prompt` p50/p95 over 20 runs in a temp state dir, the Python version, the shell; for bash, the bash-preexec version, TMOUT vs. the baked idle; Both commands exit 0.
+- Owns: `src/prompt_goblin/cli.py`, `tests/test_status_doctor.py`.
+- Tests: the output contains each check name; loose modes → warn; no hook env → fail line; status works with no files at all; the hot path is still clean.
+- Depends on: T15, T16. parallel: yes (with nothing else in cli.py)
+- Acceptance: `python3 -m pytest tests/test_status_doctor.py tests/test_hotpath.py tests/test_cli_prompt.py -q`, then `goblin doctor; goblin status`
+
+### T20 Remaining acceptance tests: AC7, AC8 (S)
+- Goal: `test_acceptance_misc.py`: AC7: run a few prompts, delete state.json, config.cache.json and events.jsonl, run again → no stderr, all three recreated, log mode 0600; AC8: a pty shell runs `sleep 3 s3cr3t-arg`, and a background thread samples `ps -eo args` every 50 ms during and after it. No line containing `goblin` contains `s3cr3t`.
+- Owns: `tests/test_acceptance_misc.py`.
+- Depends on: T19. parallel: yes (with T21)
+- Acceptance: `python3 -m pytest tests/test_acceptance_misc.py -q`, then the full suite `python3 -m pytest -q`
+
+### T21 Manual shell matrix (M, needs-owner: yes)
+- Goal: SOW §11 matrix: zsh macOS; bash 3.2 macOS; zsh + bash on a 42 machine, including two shells committing at once on the NFS home; bash on WSL.
+- Per cell: the AC1, AC2, AC4, AC5 (real 10-minute idle in zsh; vim 10 min → no snort) and AC8 (`ps` by eye) checks, plus `pipx install .` and `goblin doctor` output.
+- Owns: `04_test/output/manual-matrix.md`.
+- Depends on: T19 (T20 recommended). parallel: yes (with T20)
+- Acceptance: every cell is marked pass/fail with notes, and any fail becomes a finding for 02.
+
+---
+
+## Parallel groups (rounds)
+
+| Round | Tasks (run together) | Gate after round |
+|---|---|---|
+| 1 | T01, T02 (owner), T18 (README draft) | T01 installs |
+| 2 | T03, T04, T05, T07, T13, T14, T17 | each task's tests green |
+| 3 | T06 | — |
+| 4 | T08 (owner on 42) | **GO / NO-GO**; NO-GO → T08b, then re-run T08 |
+| 5 | T09, T10, T11, T16 | — |
+| 6 | T12 | M2 accepted |
+| 7 | T15 | M3 accepted |
+| 8 | T19 | — |
+| 9 | T20, T21 (owner) | M4 accepted → 03 review + 04 test |
+
+File ownership check: `cli.py` is owned by T01 → T06 → T11 → T15 → T19, which are in different rounds. `zsh.sh` is owned by T07 → T10. `LICENSE` is owned by T01 → T09. No two tasks in the same round own the same file. T13, T14, T16 and T17 only depend on T01/T05, so they are pulled forward where they are free. Their milestone *acceptance* still happens in its milestone round.

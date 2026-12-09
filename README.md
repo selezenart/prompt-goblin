@@ -1,0 +1,174 @@
+# prompt-goblin
+
+A tiny goblin face in your shell prompt. It is happy when commands work, sulks when they fail, panics at `norminette` errors and falls asleep when you leave it alone. It is almost useless, and that is the point.
+
+![the goblin reacting to commands](docs/goblin.gif)
+
+It also writes a small shared event log (see "Event contract v1" below) that other "useless friends" tools, such as commit-garden, can read. It never touches the network.
+
+> Status: work in progress. Everything below describes the planned v1 behaviour.
+
+## Install
+
+You need Python 3.9 or newer and zsh or bash.
+
+### macOS
+
+    brew install pipx        # or: python3 -m pip install --user pipx
+    pipx install .
+
+### 42 Linux machines (no root)
+
+    python3 -m pip install --user pipx
+    python3 -m pipx ensurepath
+    pipx install .
+
+Make sure `~/.local/bin` is on your `PATH`. Open a new shell after `ensurepath`.
+
+### Windows (WSL)
+
+Use a WSL shell and install as for Linux. Log in to the WSL home and keep everything there: never run it from, or store its files under, `/mnt/c`.
+
+## Turn it on
+
+Add this to the end of `~/.zshrc` (or `~/.bashrc` for bash, using `bash` instead of `zsh`):
+
+    command -v goblin >/dev/null && eval "$(goblin init zsh)"
+
+Put it last. Other tools that change `PROMPT_COMMAND`, `TMOUT` or your prompt after it can undo what the goblin does. If `goblin` is not on `PATH`, the line does nothing.
+
+By default the goblin shows in `RPROMPT` (zsh) or as a prefix of `PS1` (bash). The hook always sets `GOBLIN_SEGMENT`, and exports `GOBLIN_SEGMENT_PLAIN` (same text, no colour, no shell wrappers).
+
+## Using it with a prompt framework
+
+If your theme rebuilds the prompt on every draw, turn the default placement off and put the goblin in yourself. Set this before the `eval`:
+
+    export GOBLIN_PLACEMENT=none
+
+The recipes below are drafts and still need to be checked on a real setup.
+
+### oh-my-zsh
+
+Keep the `eval` line after oh-my-zsh is loaded. In `.zshrc`, after the `eval`:
+
+    RPROMPT='$GOBLIN_SEGMENT'" $RPROMPT"
+
+This needs `prompt_subst`, which oh-my-zsh turns on. The goblin hook never changes shell options itself.
+
+### starship
+
+Use a `custom` module that prints the plain text (starship does its own colouring):
+
+    [custom.goblin]
+    command = 'printf "%s" "$GOBLIN_SEGMENT_PLAIN"'
+    when = 'test -n "$GOBLIN_SEGMENT_PLAIN"'
+    format = '$output '
+
+Then add `${custom.goblin}` to your `format`.
+
+### p10k (powerlevel10k)
+
+Define a custom segment in `~/.p10k.zsh` and add `goblin` to `POWERLEVEL9K_RIGHT_PROMPT_ELEMENTS`:
+
+    function prompt_goblin() {
+      [[ -n $GOBLIN_SEGMENT_PLAIN ]] && p10k segment -t "$GOBLIN_SEGMENT_PLAIN"
+    }
+
+## Moods
+
+| Mood | Face | When |
+| --- | --- | --- |
+| ok | `(o . o)` | default |
+| happy | `(^ v ^)` | exit 0 and the command is in `happy_commands`, or `git push` |
+| love | `(^ 3 ^)~` | `goblin pet`, `goblin feed`, or a successful commit |
+| sad | `(; _ ;)` | non-zero exit (including 127, command not found) |
+| panic | `(O _ O)!` | `norminette` fails, segfault (139), or `rm` with both `-r` and `-f` |
+| sleepy | `(- . -) z` | you were idle for `idle_minutes` |
+| snort | `(o . O)*snort*` | one prompt, right after waking up |
+
+If several things happen at once: panic beats sad, then love, happy, ok. A mood fades back to ok after `mood_decay_prompts` prompts. An empty Enter changes nothing. Ctrl-C and Ctrl-Z (exit 130, 146, 148) do not change the mood. A non-zero exit shows a `[n]` badge.
+
+There is one goblin for all your open shells, so `goblin pet` in one terminal shows in the others.
+
+In zsh the goblin falls asleep while you watch (if you have no `TMOUT` or `TRAPALRM` of your own). In bash it cannot redraw, so you see the snort on the prompt after the idle gap.
+
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| `goblin init zsh` / `goblin init bash` | prints the hook script |
+| `goblin pet`, `goblin feed` | love mood and a cute line |
+| `goblin sleep` | forces sleepy |
+| `goblin status` | mood, last events, file paths |
+| `goblin doctor` | checks the hook, file permissions, timing and versions |
+
+`goblin prompt` and `goblin record` are called by the hook; you do not run them yourself.
+
+## Configuration
+
+File: `${XDG_CONFIG_HOME:-~/.config}/prompt-goblin/config.toml`. Changes take effect from the second prompt after you save.
+
+    idle_minutes = 10        # a decimal such as 0.5 is allowed
+    mood_decay_prompts = 3
+    commit_aliases = ["gc", "gcm"]
+    happy_commands = ["make", "cc", "gcc", "pytest", "norminette"]
+    log_commit_messages = true
+    events = true            # set false to stop writing the shared log
+    color = true
+    show_exit_badge = true
+
+Environment: `GOBLIN_PLACEMENT=default|none` (set before the `eval`), `NO_COLOR` turns colour off, `USELESS_FRIENDS_EVENTS` moves the event log.
+
+## Privacy
+
+- No process ever gets your full command line, because other users on a shared machine can read it. Only the exit code, the first word, the second word (only for `git commit` and `git push`) and whether `rm` had both `-r` and `-f` leave the shell. After a "command not found" (127) not even the words are sent.
+- `command` events keep only the first word (`make`, `git`), never arguments, and `null` after exit 127.
+- Commit subjects are logged. Set `log_commit_messages = false` to log `null` instead.
+- The event log is mode `0600` in a `0700` folder. State and config folders are `0700` too.
+- Everything stays on your machine. There is no network code.
+
+## Known gaps
+
+- Commits made in compound commands (`cd x && git commit`) are not seen.
+- `git -C dir commit` and git config aliases (`git ci`) are not seen. Use `commit_aliases` for shell aliases.
+- Commits made from an IDE are not seen (a per-repo git hook is planned for v1.1).
+- bash older than 5 measures command duration with 1 second resolution.
+- If you set `TMOUT` after the `eval`, it overrides the goblin's, and the goblin's `TRAPALRM` would swallow your auto-logout. Put the `eval` last.
+- On NFS homes (common at 42), log lines from shells writing at the same moment may rarely interleave. Readers skip malformed lines.
+- `goblin ...` commands never trigger a snort or change the mood by themselves.
+- A `PROMPT_COMMAND` or theme that rebuilds `PS1` after the goblin drops the prefix. Use `GOBLIN_PLACEMENT=none`.
+
+## Recording the GIF
+
+`docs/goblin.gif` is recorded by the owner; see `docs/README-gif.md`.
+
+## Event contract v1
+
+This section is identical in all three SOWs. Change it in all three at once.
+
+- **Path:** `$USELESS_FRIENDS_EVENTS` if set, else `${XDG_DATA_HOME:-~/.local/share}/useless-friends/events.jsonl`.
+- **Permissions:** writers create the folder with mode `0700` and the file with `0600` (commit messages and repo names are private on shared machines).
+- **Format:** JSON Lines, UTF-8, one event per line:
+
+```json
+{"v":1,"ts":"2026-12-09T21:40:00+01:00","source":"prompt-goblin","event":"commit","data":{"repo":"libft","branch":"main","hash":"3f2a9c1","message":"fix: leak in ft_split"}}
+```
+
+| event | data | Writer |
+| --- | --- | --- |
+| `commit` | `repo`, `branch` (`"HEAD"` when detached), `hash` (short, as `git log --format=%h`), `message` (subject line; `null` when `log_commit_messages = false`) | prompt-goblin |
+| `command` | `name` (first word only; `null` when exit is 127), `exit_code`, `duration_ms` | prompt-goblin |
+| `mood` | `mood` | prompt-goblin (only when it changes) |
+| `norminette` | `ok` (bool), `errors` (int or null; always null in prompt-goblin v1) | prompt-goblin |
+| `garden` | `stage`, `health` (0..1) | commit-garden (optional, v1.1) |
+
+- **Writing:** open with `O_APPEND` and write each line in **one** `write()` of under 4 KB, so appends from parallel shells stay whole on local filesystems. Writers truncate `message` so the line fits. Create the folder if it's missing. Appends take no lock.
+- **NFS caveat:** `O_APPEND` is not atomic on NFS (common for 42 home folders), so lines may rarely interleave there. Readers must already skip malformed lines; no further guarantee.
+- **Size / trim:** when the file passes 1 MB, a writer takes an exclusive `flock` on `events.jsonl.lock` (non-blocking; if it is busy, skip the trim), **re-checks the size under the lock**, copies the last 2,000 lines to a temp file in the same folder, and `os.replace`s it over the log. Lines appended to the old file during the copy may be lost; that is accepted.
+- **Reading:**
+  - Readers must skip malformed lines, unknown events and unknown fields, and ignore lines whose `v` is greater than they support.
+  - Readers that follow the file keep `(inode, offset)`. If the inode changes or the size drops below the offset, the file was trimmed: re-read from the start and de-duplicate by `(ts, source, event, data)`.
+  - **The log is a stream, not storage.** `command` events can fill 2,000 lines in about a day, so readers must keep whatever history they need (commit-garden: its own garden state) and must not expect old events to still be there.
+- **Clock:** `ts` is local time with offset, ISO 8601, seconds precision (`datetime.now().astimezone().isoformat(timespec="seconds")`).
+
+> The SOW (`00_brief/SOW.md`, section 6) is the source of truth for this contract. If the two ever differ, the SOW wins.
