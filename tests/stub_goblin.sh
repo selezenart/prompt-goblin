@@ -1,0 +1,12 @@
+#!/bin/sh
+# Stub goblin for hook tests: logs argv (one line per call), prints a fixed two-line segment.
+# STUB_LOG = log file. STUB_SEGMENT / STUB_PLAIN override the output.
+if [ -n "$STUB_LOG" ]; then
+  printf '%s\n' "$*" >> "$STUB_LOG"
+fi
+case "$1" in
+  prompt)
+    printf '%s\n%s' "${STUB_SEGMENT:-[G:ok]}" "${STUB_PLAIN:-(o_o)}"
+    ;;
+esac
+exit 0
