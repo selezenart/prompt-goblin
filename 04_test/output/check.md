@@ -1,3 +1,3 @@
 pass
 
-Round 5: baseline suite green, 43 new real-CLI end-to-end tests green 5 runs in a row. See test-report.md.
+Round 6 (T12): mutation check, 8 breaks across AC1, AC2, Q3, AC5, all caught; tree restored; acceptance file 29 green (also with GOBLIN_TEST_BASH=/bin/bash); full suite 500 passed. See test-report.md.

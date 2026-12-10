@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -40,7 +41,8 @@ IDLE_S = 3  # idle_minutes = 0.05
 _SHELLS = [pytest.param("zsh", None, id="zsh",
                         marks=pytest.mark.skipif(shutil.which("zsh") is None, reason="zsh not installed")),
            pytest.param("bash", None, id="bash")]
-if Path("/bin/bash").exists():
+# on Linux (usrmerge) /bin/bash and PATH bash are the same file: don't run everything twice
+if Path("/bin/bash").exists() and os.path.realpath("/bin/bash") != os.path.realpath(shutil.which("bash") or ""):
     _SHELLS.append(pytest.param("bash", "/bin/bash", id="bash-/bin/bash"))
 SHELLS = pytest.mark.parametrize("shell,bashbin", _SHELLS)
 
@@ -78,13 +80,13 @@ def argv_lines(tmp: Path):
     return f.read_text().splitlines() if f.exists() else []
 
 
-def start(tmp_path, shell, bashbin, monkeypatch, goblin_cmd="goblin", tmout=True, idle=True, **kw):
-    """Interactive shell with `eval "$(<goblin_cmd> init <shell>)"` in the rc and a probe that appends
+def start(tmp_path, shell, bashbin, monkeypatch, goblin_cmd="goblin", tmout=True, idle_min=None, **kw):
+    """Interactive shell (idle gap = the 10 minute default unless idle_min is given) with `eval "$(<goblin_cmd> init <shell>)"` in the rc and a probe that appends
     '<exit>|<plain segment>' for every prompt. goblin_cmd is `goblin` (a PATH wrapper around the dev CLI
     that logs argv) or the absolute path of an installed CLI."""
     tmp = Path(tmp_path)
-    if idle:
-        bake_idle(tmp)
+    if idle_min is not None:  # only tests about the idle gap shrink it; the rest keep the 10 minute default
+        bake_idle(tmp, idle_min)
     probe = tmp / "probe.log"
     path = "/usr/bin:/bin:/usr/sbin:/sbin"
     if goblin_cmd == "goblin":
@@ -109,7 +111,7 @@ def start(tmp_path, shell, bashbin, monkeypatch, goblin_cmd="goblin", tmout=True
 
 
 def probes(s):
-    time.sleep(0.25)
+    # no wait needed: the probe runs in precmd, before the prompt mark that R/E already waited for
     return s.probe.read_text().splitlines() if s.probe.exists() else []
 
 
@@ -155,7 +157,16 @@ def wait_until(pred, secs=20.0, s=None):
 
 
 def idle_gap():
-    time.sleep(IDLE_S + 1.5)
+    # floor(b)-floor(a) > (b-a)-1, so a real gap above IDLE_S always reads as >= IDLE_S whole seconds
+    time.sleep(IDLE_S + 0.7)
+
+
+def prompt_idle(tmp, exit_code):
+    """--idle-s given to the LAST `goblin prompt --exit=<code>` call (the idle gap the hook measured)."""
+    vals = [int(m.group(1)) for l in argv_lines(tmp) if l.startswith("prompt ") and "--exit=%d " % exit_code in l + " "
+            for m in [re.search(r"--idle-s=(\d+)", l)] if m]
+    assert vals, "goblin prompt was never called with --exit=%d and --idle-s" % exit_code
+    return vals[-1]
 
 
 # ---------------------------------------------------------------- AC1: a real install
@@ -164,7 +175,7 @@ def installed_goblin(tmp_path_factory):
     """Build a wheel offline from a copy of the package sources, install it into a fresh venv, return
     <venv>/bin/goblin. Nothing is written into the repo and nothing touches the network."""
     if importlib.util.find_spec("setuptools") is None:
-        pytest.skip("setuptools missing: pip install -e '.[dev]'")
+        pytest.fail("setuptools missing (a dev dependency): pip install -e '.[dev]'")
     base = tmp_path_factory.mktemp("ac1_install")
     src = base / "src-copy"
     src.mkdir()
@@ -202,21 +213,32 @@ def test_ac1_wheel_install_is_a_real_non_editable_install(installed_goblin):
     assert ROOT.resolve() not in where.parents, "must not import the repo sources"
 
 
+def assert_face_in_prompt(s, shell):
+    """The goblin is really placed in the prompt: bash in PS1 (the drawn prompt text), zsh in RPROMPT."""
+    if shell == "bash":
+        out = R(s, "true")
+        assert OK in out, "no face in the drawn prompt: %r" % out
+    else:
+        out = R(s, 'print -r -- "RP=[$RPROMPT]"')
+        assert "RP=[" in out and OK in out.split("RP=[", 1)[-1], "no face in RPROMPT: %r" % out
+
+
 @SHELLS
 def test_ac1_installed_goblin_init_shows_a_face(tmp_path, monkeypatch, shell, bashbin, installed_goblin):
-    with start(tmp_path, shell, bashbin, monkeypatch, goblin_cmd=str(installed_goblin), idle=False) as s:
+    with start(tmp_path, shell, bashbin, monkeypatch, goblin_cmd=str(installed_goblin)) as s:
         out = R(s, "echo HOOK=$GOBLIN_HOOK/$GOBLIN_HOOK_SHELL")
-        assert "HOOK=1/%s" % shell in out
-        assert seg(s) == OK  # zsh redraws its prompt (PS1 is the mark), so judge the segment, not the text
-        assert "Traceback" not in out
+        assert "HOOK=1/%s" % shell in out and "Traceback" not in out
+        assert_face_in_prompt(s, shell)
+        assert seg(s) == OK
 
 
 @SHELLS
 def test_ac1_dev_cli_init_shows_a_face(tmp_path, monkeypatch, shell, bashbin):
-    """Same check with the CLI next to sys.executable (the dev install): runs even without setuptools."""
+    """Same check with the CLI next to sys.executable (the dev install)."""
     with start(tmp_path, shell, bashbin, monkeypatch) as s:
         out = R(s, "echo HOOK=$GOBLIN_HOOK/$GOBLIN_HOOK_SHELL")
         assert "HOOK=1/%s" % shell in out, out
+        assert_face_in_prompt(s, shell)
         assert seg(s) == OK
 
 
@@ -240,34 +262,23 @@ def test_ac2_true_decays_back_to_ok_and_empty_enter_changes_nothing(tmp_path, mo
             E(s)
         assert len(argv_lines(tmp_path)) == n_calls, "empty Enter must not call goblin"
         assert {p.split("|", 1)[1] for p in probes(s)[n_probes:]} == {snapshot}
-        for _ in range(6):
+        for _ in range(2):  # decay is 3 prompts in all; the exact count is pinned by the Q3 test below
             R(s, "true")
-            if seg(s) == OK:
-                break
         assert seg(s) == OK
 
 
 # ---------------------------------------------------------------- Q3: sad/panic win over snort
 @SHELLS
 def test_q3_false_after_idle_gap_is_sad_at_once_without_snort(tmp_path, monkeypatch, shell, bashbin):
-    with start(tmp_path, shell, bashbin, monkeypatch) as s:
+    with start(tmp_path, shell, bashbin, monkeypatch, idle_min=0.05) as s:
         R(s, "true")
         idle_gap()
         R(s, "false")
         assert last(s) == "1|[1] " + SAD
+        # the wake really was pending (hook measured the gap), and sad still won over it
+        assert prompt_idle(tmp_path, 1) >= IDLE_S
         R(s, "true")
         assert SNORT not in seg(s), "the wake was consumed: no later snort"
-
-
-@SHELLS
-def test_q3_true_after_idle_gap_shows_snort_once(tmp_path, monkeypatch, shell, bashbin):
-    with start(tmp_path, shell, bashbin, monkeypatch) as s:
-        R(s, "true")
-        idle_gap()
-        R(s, "true")
-        assert last(s) == "0|" + SNORT
-        R(s, "true")
-        assert seg(s) == OK
 
 
 @SHELLS
@@ -282,26 +293,27 @@ def test_q3_three_trues_after_a_failure_give_ok_on_the_third(tmp_path, monkeypat
         assert OK not in seen[:-1], seen
 
 
-# ---------------------------------------------------------------- AC5: idle -> sleep / snort
+# ---------------------------------------------------------------- AC5 (+ Q3): idle -> sleep / snort
 @SHELLS
-def test_ac5_snort_after_idle_gap_in_both_shells(tmp_path, monkeypatch, shell, bashbin):
-    """After the baked gap (idle_minutes = 0.05 -> 3 s) the next command shows snort once. The user's
-    TMOUT in the rc keeps zsh live sleep off here, so only the gap rule is tested."""
-    with start(tmp_path, shell, bashbin, monkeypatch) as s:
+def test_ac5_q3_true_after_idle_gap_snorts_once(tmp_path, monkeypatch, shell, bashbin):
+    """After the baked gap (idle_minutes = 0.05 -> 3 s) the next ok-ish command shows snort, once. The
+    user's TMOUT in the rc keeps zsh live sleep off here, so only the gap rule is tested."""
+    with start(tmp_path, shell, bashbin, monkeypatch, idle_min=0.05) as s:
         R(s, "true")
+        assert prompt_idle(tmp_path, 0) < IDLE_S, "no gap before the pause"
         idle_gap()
         R(s, "true")
         assert last(s) == "0|" + SNORT
+        assert prompt_idle(tmp_path, 0) >= IDLE_S, "the hook must pass the measured gap to goblin prompt"
         R(s, "true")
         assert seg(s) == OK
-        assert [l for l in argv_lines(tmp_path) if "--idle-s=" in l], "record must be given the idle seconds"
 
 
 @SHELLS
 def test_ac5_time_inside_a_command_never_counts(tmp_path, monkeypatch, shell, bashbin):
     """The `vim` case: a command running longer than the idle gap gives no sleepy and no snort."""
-    with start(tmp_path, shell, bashbin, monkeypatch) as s:
-        R(s, "sleep %d" % (IDLE_S + 2))
+    with start(tmp_path, shell, bashbin, monkeypatch, idle_min=0.05) as s:
+        R(s, "sleep %d" % (IDLE_S + 1))
         assert seg(s) not in (SNORT, SLEEPY)
         R(s, "true")
         assert seg(s) == OK
@@ -310,7 +322,7 @@ def test_ac5_time_inside_a_command_never_counts(tmp_path, monkeypatch, shell, ba
 def test_ac5_zsh_falls_asleep_without_a_keypress_then_snort_once(tmp_path, monkeypatch):
     if shutil.which("zsh") is None:
         pytest.skip("zsh not installed")
-    with start(tmp_path, "zsh", None, monkeypatch, tmout=False) as s:
+    with start(tmp_path, "zsh", None, monkeypatch, tmout=False, idle_min=0.05) as s:
         R(s, "true")
         assert wait_until(lambda: any("--no-cmd --idle-s=" in l for l in argv_lines(tmp_path)), s=s), \
             "no live-sleep call without a keypress"

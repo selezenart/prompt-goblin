@@ -1,27 +1,40 @@
-# Review: build round 5, fix round 3 (`git diff af16deb..HEAD`, commit 552c97a)
+# Review - build round 6 (T12: M2 acceptance tests)
 
-Scope: `src/prompt_goblin/hooks/zsh.sh` (`__goblin_alrm_free`), `tests/test_hook_zsh_idle.py`, and the T10 note "Fix round 3".
-I ran `pytest tests/test_hook_zsh_idle.py tests/test_hook_zsh.py`: 37 passed. The coordinator reports the full suite at 471 passed, 1 skipped, 1 xfailed.
+Diff: `git diff main...build/round-6` (tests/test_acceptance_hooks.py, pyproject.toml dev extras, 02_build/output/T12.md).
+Method: read-only. The suite was NOT run (coordinator's instruction: the tester was running a mutation check on the tree), so everything below comes from reading the code. Line numbers refer to `tests/test_acceptance_hooks.py` on build/round-6 unless stated.
 
-## Verdict: APPROVED
+## Verdict: CHANGES NEEDED
 
-Counts: blocker 0, should-fix 0. 3 nits are carried over below; none blocks.
+0 blocker, 7 should-fix, 5 nit.
 
-## Previous should-fix N1 (probe file in shared /tmp): fixed
-- **The race is closed.** The probe now lives in `${XDG_STATE_HOME:-$HOME/.local/state}/prompt-goblin`. That is the same directory Python's `state.state_dir()` uses, including the fallback when the variable is relative. Before the probe is opened, the directory must pass the glob qualifier `(N/f:0700:U)`. I verified it in zsh 5.9:
-  - a real 0700 directory owned by the user passes;
-  - a 0755 directory fails;
-  - a symlink to a 0700 directory fails, because qualifiers test the link itself;
-  - a 1700 directory fails.
+What is good: the AC1 install really is offline (`--no-index`, `--no-build-isolation`, `PIP_NO_INDEX`, `PIP_CONFIG_FILE=/dev/null`, fresh env, HOME in tmp so the pip cache is in tmp too). It builds from a copy in tmp (egg-info and `__pycache__` are skipped), so build/ and egg-info land in the copy and not in the repo. The non-editable check (`site-packages` under the venv, not under ROOT) would catch an editable or repo-sourced import. The missing CLI fails at collection (L35) instead of being skipped. Isolation (HOME/ZDOTDIR/XDG/cwd/event log/GIT_CEILING_DIRECTORIES via `shellpty.base_env`, PATH rebuilt from scratch) is sound. The zsh live-sleep `wait_until` result is asserted (L315). `setuptools>=70.1` in the dev extras is right: bdist_wheel is built in from 70.1, so CI's `pip install -e '.[dev]'` on 3.9 and 3.12 gets a setuptools that can build the wheel without `wheel`.
 
-  Other users cannot create entries in a directory that passes this check. The file is opened with `sysopen -o excl,creat,nofollow -m 600`. A pre-existing name, whether a regular file, a symlink or a FIFO, makes the open fail with no fallback, so live sleep stays off, and the planted entry is not removed because it is not ours. The new test plants a symlink to a FIFO at the exact probe name and is red without `excl,nofollow`.
-- **zsh/system missing:** `zmodload … || return 1`, so live sleep stays off.
-- **Nothing printed:** every step that could fail sends stderr to `/dev/null`. The glob uses `N`. `exec {fd}>&-` produces no output.
-- **Cleanup:** after a successful open, both branches close the fd and then `rm` the file. The new test checks that no `.alrm-probe-*` file is left behind.
-- **Permissions:** the hook never runs chmod. It only creates the directory (`mkdir -m 700`) when the path does not exist and is not a symlink. An existing directory that is not 0700 or not the user's own is left as it is, and live sleep stays off.
-- **Cost:** the `$(umask)` fork is gone. What remains is one `command rm` per shell start, plus `mkdir` only the first time.
+## Findings (most severe first)
 
-## Carry-overs (nits, not blocking)
-1. `src/prompt_goblin/hooks/zsh.sh:92`: `command rm` forks once per zsh start. `zmodload zsh/files` with `zf_rm` would avoid the fork.
-2. `src/prompt_goblin/hooks/zsh.sh:87`: when `~/.local/state` is missing, `mkdir -p ${d:h}` creates it with the user's umask. Python's `ensure_private_dir` would create it as 0700. This is harmless, because `prompt-goblin/` itself is still 0700, but the two code paths create different permissions.
-3. Carried from the previous review, N4: `tests/test_cli_init_bash.py:11` and the e2e files resolve goblin via `Path(sys.executable).parent`. Correct for venvs and CI, but not for `pip install --user`. `sysconfig.get_path("scripts")` with a `shutil.which` fallback would cover that.
+1. **should-fix - L297: the AC5 argv assertion can never fail, and its message is wrong.** Both hooks pass `--idle-s=$__goblin_idle` to *every* post-command `goblin prompt` call (bash.sh `__goblin_precmd`, zsh.sh L62-63), and the wrapper logs every call. So `"--idle-s=" in l` is true after any command, even if idle were always 0. Also, `record` never gets `--idle-s`; only `prompt` does, so the message "record must be given the idle seconds" is wrong. Fix: parse the value from the `prompt --exit=0 ...` line of the post-gap command and assert `int(n) >= IDLE_S`, with the message "prompt must get the idle gap". Or delete the line, because the SNORT assertion above it already proves the gap.
+
+2. **should-fix - L252-259 (Q3 false after the gap): passes even when the gap was never registered.** If idle measuring or baking broke (idle_s always 0), `false` still gives `1|[1] (; _ ;)` and the later `true` still shows no snort, so the test stays green and proves nothing about Q3. Fix: after `R(s, "false")`, assert that the argv log has a `prompt --exit=1 ... --idle-s=N` line with N >= IDLE_S. Then the test shows that a wake was pending and sad won over it.
+
+3. **should-fix - L206-211 and L215-220: "init shows a face" never checks that a face is shown.** Both AC1 tests assert only `$GOBLIN_HOOK` and the `$GOBLIN_SEGMENT_PLAIN` probe. If placement broke (`__goblin_apply` not changing PS1 in bash or RPROMPT in zsh), both still pass. The real-install test is the only new AC1 coverage, and SOW §12.1 says "shows the goblin". Fix: in bash, `assert OK in out` (r5 `test_bash_ac1_init_shows_goblin_real_cli` already does this, so the prompt text is capturable). In zsh, run `print -r -- "R=$RPROMPT"` and assert that the face is in it (`PS1` is the mark, and the default placement is RPROMPT, zsh.sh L49-53).
+
+4. **should-fix - L166-167: the AC1 install is skipped, not failed, when setuptools is missing.** setuptools is now a declared dev dependency (pyproject `setuptools>=70.1`), so a missing setuptools means a broken dev or CI env. A skip there quietly drops the only real-install AC1 check, and the line just gets lost among the other skips. That goes against the file's own rule (L7: "missing = failure, not a skip"). Fix: fail with the same message (`pytest.fail(...)`), or skip only behind an explicit opt-out env var. Optionally also check `setuptools.__version__ >= 70.1` and fail with a clear message, instead of an opaque pip error when an older setuptools without `wheel` is present.
+
+5. **should-fix - L81/L87 (`idle=True` default): tests that are not about idle run with a 3 s idle threshold measured in whole seconds.** bash uses `SECONDS` (bash.sh `__goblin_idle=$(( SECONDS - __goblin_last ))`) and zsh uses `EPOCHSECONDS` (zsh.sh L43). The difference of two whole-second readings can be 1 more than the real time, so a real gap of just over 2 s between a prompt and the next command can count as 3 and show snort. AC2 (L225, L232), Q3 three trues (L274), AC1-dev (L215) and the vim test's last `true` (L306) all assert exact segments with about 0.7 s of test overhead between commands. One CI stall over about 1.3 s turns `seen[-1] == OK` (L281) or `seg(s) == OK` into a flaky failure. Fix: pass `idle=False` (default 5 min) in every test that is not about the gap: ac1_dev, both ac2, q3_three. The vim test needs the small idle, but only for the `sleep`; its follow-up `true` is about 0.7 s after the prompt, so it is acceptable.
+
+6. **should-fix - L263-270 vs L287-297: Q3 "true after gap -> snort once" and AC5 "snort after idle gap" are the same test.** Both run true, gap, true (assert `0|` + SNORT), true (assert OK). AC5 adds only the assertion that cannot fail (finding 1). That is 3 shell params x about 6.5 s, roughly 20 s of runtime with no extra coverage. Fix: keep one test and name it for both criteria (e.g. `test_ac5_q3_true_after_idle_gap_snorts_once`), carrying the fixed argv check from finding 1.
+
+7. **should-fix - L43-44: on Linux, `bash-/bin/bash` runs the same binary a second time.** On Ubuntu (usrmerge), `shutil.which("bash")` is `/usr/bin/bash`, the same file as `/bin/bash`. The same holds on a Mac without Homebrew bash. Every bash test (9 of them) then runs twice with identical results, which on CI is about a third of this file's bash time. Fix: add the `/bin/bash` param only when `os.path.realpath("/bin/bash") != os.path.realpath(shutil.which("bash") or "")`.
+
+8. **nit - L112: `probes()` sleeps 0.25 s on every read for no reason.** The probe line is written by a builtin `print` or `echo >>` inside precmd/PROMPT_COMMAND before the prompt (MARK) is drawn, and `R`/`E` already waited for MARK. There are about 25 `last`/`seg`/`probes` calls per shell param, so about 19 s across the file. Fix: drop the sleep, or do one short bounded poll for a growing line count.
+
+9. **nit - L157-158 and L304: the waits are longer than needed.** The real gap is at least the sleep, and floor(b)-floor(a) > (b-a)-1, so any real gap above IDLE_S already reads as at least IDLE_S. `IDLE_S + 0.5` is deterministically enough for `idle_gap()`, and `sleep IDLE_S+1` is enough for the vim case. Together that saves about 12 s.
+
+10. **nit - L243-247: the AC2 decay loop allows up to 7 prompts back to ok.** SOW §12.2 says "within the configured number of prompts" (`mood_decay_prompts` = 3). This test would pass with a decay of 6. Q3 three-trues (L274-282) pins the exact count, so coverage exists. Either bound the loop to 2 more trues or note that L274 owns the count.
+
+11. **nit - overlap with r5 that only adds runtime:** `test_ac5_time_inside_a_command_never_counts` (3 params, at least 5 s each) repeats r5 `test_bash_ac5_time_inside_command_does_not_count` (L270) and `test_zsh_ac5_time_inside_command_does_not_count` (L356). `test_ac5_zsh_falls_asleep_without_a_keypress_then_snort_once` repeats r5 `test_zsh_ac5_falls_asleep_without_keypress_then_snort_once` (L328). The bash params of `test_q3_false_after_idle_gap...` repeat r5 `test_bash_ac5_failure_after_gap_is_sad_not_snort` (L261). T12 asks for an acceptance-level file, so keeping them here is defensible. If so, mark the r5 copies for removal in T20 so each case runs once.
+
+12. **nit - 02_build/output/T12.md:5 and :23 are stale.** Line 5 says the dev extras are `setuptools>=61` (the diff has `>=70.1`), and the "Open" note about older setuptools needing `wheel` is settled by `>=70.1`. Update both lines.
+
+## Not checked
+- Running the file and its real runtime (instruction: no pytest or shell runs during the mutation check). The coordinator re-runs the suite on a clean tree.
+- The wheel build on CI's Python 3.9 / 3.12 images, which can only be judged from the code here. The flags and the setuptools floor are right for both versions.
