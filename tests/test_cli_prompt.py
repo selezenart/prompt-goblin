@@ -90,11 +90,58 @@ def test_w1_starting_with_dash(tmp_path):
 
 @pytest.mark.parametrize("args", [
     ["prompt", "--exit=abc"], ["prompt", "--idle-s=zz"], ["prompt", "--exit"],
-    ["prompt", "\xff", "--=", "-", "--exit=1e9999999999"],
+    ["prompt", "--exit=1e9999999999"],
 ])
 def test_garbage_args_silent(args, tmp_path):
     r = run(args, tmp_path)
     assert r.returncode == 0 and r.stdout == "" and r.stderr == ""
+
+
+@pytest.mark.parametrize("tok", ["\xff", "--=", "-", "--", "---exit=1"])
+def test_hostile_token_alone_is_harmless(tok, tmp_path):
+    r = run(["prompt", "--shell=zsh", "--exit=1", tok], tmp_path)
+    assert r.returncode == 0 and r.stderr == "" and r.stdout.split("\n")[1] == "[1] (; _ ;)"
+
+
+def test_non_utf8_argv_bytes(tmp_path):
+    env = {k: v for k, v in os.environ.items() if k not in ("NO_COLOR", "GOBLIN_DEBUG")}
+    env["PYTHONPATH"] = SRC
+    (tmp_path / "cwd").mkdir(exist_ok=True)
+    code = b"import sys;from prompt_goblin.cli import main;sys.exit(main(sys.argv[1:]))"
+    argv = [sys.executable.encode(), b"-c", code, b"prompt", b"--shell=zsh", b"--exit=1",
+            b"--w1=\xff\xfe", b"--w2=\x80", b"\xc3\x28"]
+    r = subprocess.run(argv, capture_output=True, env=env, cwd=str(tmp_path / "cwd"), stdin=subprocess.DEVNULL)
+    assert r.returncode == 0 and r.stderr == b"" and r.stdout.split(b"\n")[1] == b"[1] (; _ ;)"
+
+
+@pytest.mark.parametrize("minutes", [1e307, 1e200, 1441, float("inf")])
+def test_init_clamps_huge_idle(minutes, tmp_path):
+    cfg = tmp_path / "state" / "prompt-goblin" / "config.cache.json"
+    cfg.parent.mkdir(parents=True)
+    cfg.write_text('{"v": 1, "idle_minutes": %s}' % ("Infinity" if minutes == float("inf") else repr(minutes)))
+    r = run(["init", "zsh"], tmp_path)
+    assert r.stdout.startswith("__GOBLIN_IDLE_S=600\n") and r.stderr == ""
+
+
+def test_idle_seconds_unit():
+    from prompt_goblin.cli import _idle_seconds
+    assert _idle_seconds({"idle_minutes": 1440}) == 86400
+    assert _idle_seconds({"idle_minutes": 1e307}) == 600
+    assert _idle_seconds({"idle_minutes": float("nan")}) == 600
+    assert _idle_seconds({"idle_minutes": "x"}) == 600
+
+
+def test_closed_stdout_no_stderr(tmp_path):
+    env = {k: v for k, v in os.environ.items() if k not in ("NO_COLOR", "GOBLIN_DEBUG")}
+    env["PYTHONPATH"] = SRC
+    (tmp_path / "cwd").mkdir(exist_ok=True)
+    cmd = [sys.executable, "-c", "import sys;from prompt_goblin.cli import main;sys.exit(main(sys.argv[1:]))",
+           "prompt", "--shell=zsh", "--exit=1"]
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
+                         cwd=str(tmp_path / "cwd"), stdin=subprocess.DEVNULL)
+    p.stdout.close()
+    err = p.stderr.read()
+    assert p.wait() == 0 and err == b""
 
 
 def test_unknown_flags_ignored(tmp_path):

@@ -71,13 +71,23 @@ def cmd_prompt(opts: dict) -> None:
     sys.stdout.flush()
 
 
+def _idle_seconds(cfg: dict) -> int:
+    """Baked idle threshold in seconds: 1..1440 minutes, else the 10 minute default. Never raises."""
+    try:
+        minutes = float(cfg.get("idle_minutes", 10))
+        if not (minutes == minutes) or minutes in (float("inf"), float("-inf")) or minutes > 1440:
+            return 600
+        return max(1, int(round(minutes * 60)))
+    except Exception:
+        return 600
+
+
 def cmd_init(shell: str) -> None:
     if shell not in ("zsh", "bash"):
         return
     from . import state
 
-    cfg = state.read_config_cache()
-    idle = max(1, int(round(float(cfg.get("idle_minutes", 10)) * 60)))
+    idle = _idle_seconds(state.read_config_cache())
     parts = ["__GOBLIN_IDLE_S=%d\n__GOBLIN_PLACEMENT=${GOBLIN_PLACEMENT:-default}\n" % idle]
     hooks = os.path.join(os.path.dirname(os.path.abspath(__file__)), "hooks")
     names = ["zsh.sh"] if shell == "zsh" else ["bash-preexec.sh", "bash.sh"]
@@ -102,6 +112,14 @@ def cmd_feed() -> None: _stub()
 def cmd_sleep() -> None: _stub()
 def cmd_status() -> None: _stub()
 def cmd_doctor() -> None: _stub()
+
+
+def _quiet_stdout() -> None:
+    """Reader closed the pipe: point stdout at devnull so shutdown does not complain."""
+    try:
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+    except Exception:
+        pass
 
 
 def _debug() -> None:
@@ -139,8 +157,15 @@ def main(argv: "Optional[list]" = None) -> int:
             cmd_init(args[1] if len(args) > 1 else "")
         else:
             _dispatch_other(args)
+    except BaseException as e:
+        if isinstance(e, BrokenPipeError):
+            _quiet_stdout()
+        elif not isinstance(e, SystemExit):
+            _debug()
+    try:
+        sys.stdout.flush()
     except BaseException:
-        _debug()
+        _quiet_stdout()
     return 0
 
 

@@ -1,2 +1,1 @@
-pass
-APPROVED: no open findings. The high and the 3 lows from the previous review are fixed. History is 3 commits, all by selezenart. 168 tests pass and HEAD did not move.
+fail: 1 medium open. tests/test_hotpath.py has only a mood-changing case, but design §2.1 asks for a no-change case plus a mood-change case. The test will fail when T15 adds the lazy events import, and T15 is not allowed to edit it. See review.md finding 1.
