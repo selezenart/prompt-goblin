@@ -74,16 +74,29 @@ add-zsh-hook precmd  __goblin_precmd
 # Live sleep (design 6.1): only when the user owns neither TMOUT, TRAPALRM nor a
 # `trap ... ALRM` (zsh 5.9: that does NOT define TRAPALRM, and `$(trap)` is empty
 # because the subshell drops traps, so the plain `trap` listing goes through a file).
-# Init time only, never the hot path. If we cannot tell, live sleep stays off.
+# The file lives in the user's private 0700 state folder (never shared /tmp) and is
+# opened O_EXCL|O_NOFOLLOW, so a planted file/symlink/FIFO is refused, never opened.
+# Init time only, never the hot path. If anything is unclear, live sleep stays off.
 # Put the eval last in .zshrc: a TMOUT set afterwards would hit our trap.
 __goblin_alrm_free() {
   emulate -L zsh
-  setopt noclobber                                       # never follow a planted file
-  local tf=${TMPPREFIX:-/tmp/zsh}-goblin-$$-$RANDOM listing um=$(umask)
-  umask 077; { trap >$tf } 2>/dev/null; local ok=$?; umask $um     # put the user's umask back
-  (( ok == 0 )) || return 1
-  listing=$(<$tf) 2>/dev/null; command rm -f -- $tf 2>/dev/null
-  [[ $'\n'$listing != *[[:space:]]ALRM* ]]
+  zmodload zsh/system 2>/dev/null || return 1
+  local d=${XDG_STATE_HOME:-$HOME/.local/state}
+  [[ $d == /* ]] || d=$HOME/.local/state
+  d=$d/prompt-goblin
+  if [[ ! -e $d && ! -L $d ]]; then command mkdir -p -- ${d:h} 2>/dev/null; command mkdir -m 700 -- $d 2>/dev/null; fi
+  local -a ok; ok=($d(N/f:0700:U))                       # a real dir (not a symlink), ours, mode 0700
+  (( $#ok )) || return 1
+  local tf=$d/.alrm-probe-$$-$RANDOM fd listing rc=1
+  sysopen -w -o excl,creat,nofollow -m 600 -u fd -- $tf 2>/dev/null || return 1
+  if trap >&$fd 2>/dev/null; then
+    exec {fd}>&-
+    listing=$(<$tf) 2>/dev/null && [[ $'\n'$listing != *[[:space:]]ALRM* ]] && rc=0
+  else
+    exec {fd}>&-
+  fi
+  command rm -f -- $tf 2>/dev/null
+  return $rc
 }
 if [[ ${__GOBLIN_IDLE_S:-} == <1-> ]] && (( ! ${+TMOUT} )) && (( ! ${+functions[TRAPALRM]} )) && __goblin_alrm_free; then
   typeset -g TMOUT=$__GOBLIN_IDLE_S

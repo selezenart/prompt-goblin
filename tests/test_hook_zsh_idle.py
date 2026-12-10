@@ -140,6 +140,33 @@ def test_user_tmout_only_is_respected(tmp_path):
         assert idle_calls(s) == []
 
 
+def _state_dir(tmp_path):
+    return tmp_path / "state" / "prompt-goblin"
+
+
+def test_no_probe_file_left_behind_and_live_sleep_on(tmp_path):
+    with Session(tmp_path, idle_s=IDLE) as s:
+        assert "T=%d" % IDLE in s.run("print -r -- T=$TMOUT")
+        d = _state_dir(tmp_path)
+        assert d.is_dir() and (d.stat().st_mode & 0o777) == 0o700
+        assert [p.name for p in d.glob(".alrm-probe-*")] == []
+
+
+def test_planted_symlink_to_fifo_does_not_hang_and_live_sleep_stays_off(tmp_path):
+    d = _state_dir(tmp_path)
+    # Plant at exactly the name the hook will pick: same pid ($$) and a re-seeded RANDOM.
+    rc = (
+        'mkdir -p -m 700 "%s"\nmkfifo "%s/fifo"\n'
+        "RANDOM=1; ln -s fifo \"%s/.alrm-probe-$$-$RANDOM\"; RANDOM=1"
+    ) % (d, d, d)
+    with Session(tmp_path, idle_s=IDLE, rc_before_hook=rc, timeout=15) as s:   # spawn reaches the prompt
+        planted = list(d.glob(".alrm-probe-*"))
+        assert len(planted) == 1 and planted[0].is_symlink()                  # we really hit the planted name
+        assert "T=0" in s.run("print -r -- T=${+TMOUT}")                      # live sleep off
+        time.sleep(IDLE + 1.5)
+        assert idle_calls(s) == []
+
+
 def test_hook_does_not_change_umask(tmp_path):
     with Session(tmp_path, idle_s=IDLE, rc_before_hook="umask 022") as s:
         assert "U=022" in s.run("print -r -- U=$(umask)")
@@ -157,7 +184,6 @@ def test_trap_never_prints_and_returns_zero(tmp_path):
 REAL = Path(sys.executable).parent / "goblin"
 
 
-@pytest.mark.skipif(not REAL.exists(), reason="goblin not installed next to the interpreter")
 @pytest.mark.parametrize("minutes,later", [("0.05", None), ("0.05", "0.104")])
 def test_sleepy_appears_for_fractional_idle_minutes(tmp_path, monkeypatch, minutes, later):
     """The trap must not depend on the baked integer: with idle_minutes raised to 0.104
@@ -165,6 +191,7 @@ def test_sleepy_appears_for_fractional_idle_minutes(tmp_path, monkeypatch, minut
     trap's firing time, yet sleepy still has to show."""
     baked = 3
     from prompt_goblin import config
+    assert REAL.exists(), "goblin must be installed next to the interpreter: %s" % REAL
     for k, v in (("XDG_STATE_HOME", "state"), ("XDG_CONFIG_HOME", "config")):
         monkeypatch.setenv(k, str(tmp_path / v))
     cfgdir = tmp_path / "config" / "prompt-goblin"
