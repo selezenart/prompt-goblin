@@ -137,8 +137,9 @@ Environment: `GOBLIN_PLACEMENT=default|none` (set before the `eval`), `NO_COLOR`
 - On NFS homes (common at 42), log lines from shells writing at the same moment may rarely interleave. Readers skip malformed lines.
 - Commands the shell doesn't know by name (`./a.out`, a typo, a password typed by mistake) are logged with `name: null`. Their exit code still sets the mood.
 - `goblin ...` commands never trigger a snort or change the mood by themselves.
-- With `ignoreboth` or `ignorespace` in `HISTCONTROL` (bash), running the same command twice in a row sends an empty name the second time, because it looks like a command typed with a leading space. The mood still works.
-- bash-preexec changes `HISTCONTROL` while it installs; the goblin puts your own value back at the first prompt.
+- With `ignoreboth` or `ignorespace` in `HISTCONTROL` (bash), running the exact same command twice in a row sends an empty name the second time, because it looks like a command typed with a leading space. The mood still works. When the goblin cannot tell (a `PROMPT_COMMAND` that reloads history, or `HISTCONTROL` switched on after the `eval`), it also sends no name: your privacy wins over the love/snort triggers.
+- The goblin never changes `HISTCONTROL`: it turns off the part of bash-preexec that does, so a leading space still keeps a command out of your history. Set `HISTCONTROL` wherever you like.
+- bash: if you add to `PROMPT_COMMAND` after the goblin's `eval`, bash-preexec misses the first command you type in that shell (upstream behaviour). Put the `eval "$(goblin init bash)"` line last in `.bashrc`.
 - A `PROMPT_COMMAND` or theme that rebuilds `PS1` after the goblin drops the prefix. Use `GOBLIN_PLACEMENT=none`.
 
 ## Recording the GIF

@@ -8,7 +8,8 @@ import pexpect
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
-GOBLIN = ROOT / ".venv" / "bin" / "goblin"
+GOBLIN = Path(sys.executable).parent / "goblin"
+assert GOBLIN.exists(), "goblin console script missing next to %s: run `pip install -e .`" % sys.executable
 BASH = os.environ.get("GOBLIN_TEST_BASH") or "bash"
 
 
@@ -79,3 +80,46 @@ def test_user_loaded_preexec_not_loaded_twice(tmp_path):
         assert "hook=1" in _run(ch, 'echo "[[hook=$GOBLIN_HOOK]]"')
     finally:
         ch.close(force=True)
+
+
+def test_histcontrol_set_after_eval_survives_prompts(tmp_path):
+    ch = _session(tmp_path, 'eval "$(goblin init bash)"\nHISTCONTROL=ignoreboth\n')
+    try:
+        for _ in range(3):
+            _run(ch, "true; echo \"[[$((1+1))]]\"")
+        assert _run(ch, 'echo "[[HC=$HISTCONTROL]]"') == "HC=ignoreboth"
+    finally:
+        ch.close(force=True)
+
+
+def test_histcontrol_never_changed_by_init(tmp_path):
+    ch = _session(tmp_path, 'HISTCONTROL=ignorespace:erasedups\neval "$(goblin init bash)"\n')
+    try:
+        for _ in range(3):
+            _run(ch, "true; echo \"[[$((1+1))]]\"")
+        assert _run(ch, 'echo "[[HC=$HISTCONTROL]]"') == "HC=ignorespace:erasedups"
+        assert "unset" in _run(ch, 'unset HISTCONTROL; true; echo "[[${HISTCONTROL-unset}]]"')
+    finally:
+        ch.close(force=True)
+
+
+def test_leading_space_command_never_reaches_goblin_argv_with_init(tmp_path):
+    wrap = tmp_path / "wbin"
+    wrap.mkdir()
+    g = wrap / "goblin"
+    g.write_text('#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s/argv.log"\nexec "%s" "$@"\n' % (tmp_path, GOBLIN))
+    g.chmod(0o755)
+    rc = 'PATH="%s:$PATH"\neval "$(goblin init bash)"\nHISTCONTROL=ignoreboth\n' % wrap
+    ch = _session(tmp_path, rc)
+    try:
+        for line in ("printenv HOME >/dev/null", "printenv PATH >/dev/null", " echo LEAKword", "echo done"):
+            ch.sendline(line)
+            ch.expect_exact("PGMARK> ")
+    finally:
+        ch.close(force=True)
+    import time
+    time.sleep(0.5)
+    log = (tmp_path / "argv.log").read_text()
+    assert "LEAK" not in log
+    # the leading-space command must not repeat the previous command's words
+    assert sum(1 for l in log.splitlines() if l.startswith("record") and "--w1=printenv" in l) == 2, log

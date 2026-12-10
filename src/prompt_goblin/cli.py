@@ -74,10 +74,12 @@ def cmd_prompt(opts: dict) -> None:
 def _idle_seconds(cfg: dict) -> int:
     """Baked idle threshold in seconds: 1..1440 minutes, else the 10 minute default. Never raises."""
     try:
+        import math
+
         minutes = float(cfg.get("idle_minutes", 10))
         if not (minutes == minutes) or minutes in (float("inf"), float("-inf")) or minutes > 1440:
             return 600
-        return max(1, int(round(minutes * 60)))
+        return max(1, int(math.ceil(minutes * 60)))
     except Exception:
         return 600
 
@@ -93,7 +95,7 @@ def cmd_init(shell: str) -> None:
     def _read(name: str) -> str:
         path = os.path.join(hooks, name)
         if not os.path.isfile(path):
-            return ""
+            return ":\n"   # a missing hook file (broken install) must still be valid shell inside `if`
         with open(path, "r", encoding="utf-8") as f:
             text = f.read()
         return text if text.endswith("\n") else text + "\n"
@@ -111,6 +113,9 @@ def cmd_init(shell: str) -> None:
             'if [[ -z "${bash_preexec_imported:-}${__bp_imported:-}" ]]; then\n'
             + _read("bash-preexec.sh")
             + "fi\n"
+            # bash-preexec must never rewrite HISTCONTROL (it strips ignorespace, which people
+            # use to keep secrets out of history). It installs at the first prompt, after this.
+            + "declare -F __bp_adjust_histcontrol >/dev/null 2>&1 && __bp_adjust_histcontrol() { :; }\n"
             + _read("bash.sh")
             + "}\n__goblin_init\nunset -f __goblin_init\n"
         )

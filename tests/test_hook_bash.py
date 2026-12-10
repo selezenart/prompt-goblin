@@ -22,7 +22,8 @@ def _bash_version():
 
 
 HAS_ARRAY_PC = BASH is not None and _bash_version() >= (5, 1)
-BP = 'source "%s"\n' % (HOOKS / "bash-preexec.sh")
+# `goblin init bash` makes __bp_adjust_histcontrol a no-op after the vendored text; do the same here.
+BP = 'source "%s"\n__bp_adjust_histcontrol() { :; }\n' % (HOOKS / "bash-preexec.sh")
 
 
 def bsession(tmp_path, pre="", **kw):
@@ -282,7 +283,7 @@ def test_hook_does_not_change_shell_options(tmp_path):
     assert norm(before) == norm(after)
 
 
-# ---- HISTCONTROL privacy (bash-preexec strips ignorespace; the hook puts it back) ----
+# ---- HISTCONTROL privacy (bash-preexec's adjust function is a no-op, so HISTCONTROL is never touched) ----
 
 @pytest.mark.parametrize("hc", ["ignoreboth", "ignorespace", "ignorespace:erasedups", "ignoredups", ""])
 def test_histcontrol_unchanged_after_hook_loads(tmp_path, hc):
@@ -350,3 +351,51 @@ def test_without_ignorespace_leading_space_commands_keep_words(tmp_path):
     with bsession(tmp_path, rc_before_hook="HISTCONTROL=ignoredups\n") as s:
         s.run(" git commit -m x")
         assert "--w1=git --w2=commit" in "\n".join(calls_of(s, "record"))
+
+
+# ---- review round 5: erasedups, history-reloading PROMPT_COMMAND, REPLY ----
+
+def test_erasedups_repeat_of_older_command_keeps_words(tmp_path):
+    fake_cmd(tmp_path, "git")
+    fake_cmd(tmp_path, "make")
+    with bsession(tmp_path, rc_before_hook="HISTCONTROL=ignoreboth:erasedups\n") as s:
+        s.run("true")
+        s.run("git commit -m one")
+        s.run("make")
+        s.run("git commit -m one")      # erased from the old position: same history number as `make`
+        recs = calls_of(s, "record")
+        assert "--w1=git --w2=commit" in recs[-1], recs
+        assert "--w1=make" in recs[-2], recs
+
+
+def test_erasedups_leading_space_still_sends_empty_words(tmp_path):
+    fake_cmd(tmp_path, "make")
+    with bsession(tmp_path, rc_before_hook="HISTCONTROL=ignoreboth:erasedups\n") as s:
+        s.run("true")
+        s.run("make")
+        s.run(" echo LEAK-x")
+        recs = calls_of(s, "record")
+        assert "--w1= " in recs[-1] + " " and "LEAK" not in "\n".join(s.stub_calls()), recs
+
+
+def test_history_reloading_prompt_command_does_not_give_wrong_words(tmp_path):
+    fake_cmd(tmp_path, "git")
+    other = tmp_path / "other"
+    other.write_text("git push\n")
+    pre = 'PROMPT_COMMAND=\'history -r "%s"\'\n' % other
+    with bsession(tmp_path, pre=pre, rc_before_hook="HISTCONTROL=ignoreboth\n") as s:
+        s.run("true")
+        s.run(" echo LEAK-secret")
+        s.run(" true")
+        calls = s.stub_calls()
+        assert "LEAK" not in "\n".join(calls)
+        for c in (calls_of(s, "record")[-1], calls_of(s, "record")[-2]):
+            assert "--w1= " in c + " " and "--w2= " in c + " ", c
+        assert not any("--w2=push" in c for c in calls)
+
+
+def test_user_reply_variable_survives_prompts(tmp_path):
+    with bsession(tmp_path, rc_before_hook="REPLY=userval\n") as s:
+        s.run("true")
+        s.run("false")
+        assert "R=[userval]" in s.run("echo R=[$REPLY]")

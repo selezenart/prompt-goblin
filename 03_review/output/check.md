@@ -1,2 +1,1 @@
-pass
-APPROVED: no high or medium findings open. The previous medium and all 3 lows are fixed (one fix brings in a new low). Open: 3 low, 1 nit (see review.md): a shell/engine mismatch on the idle cap above 1440 min, a vacuous ps test, a decay e2e test that does not count prompts, and dead test code. 209 passed + 1 xfailed, HEAD unchanged.
+fail: 1 blocker (test_cli_init_bash hardcodes .venv/bin/goblin, so CI goes red) + 8 should-fix: HISTCONTROL set after the eval is wiped; erasedups and shared history break the leading-space guard; zsh `trap ALRM` is clobbered and its tests can't fail; REPLY is clobbered; config OverflowError; TRAPALRM idle rounding. See review.md.

@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import re
 import shutil
+import sys
 import time
+from pathlib import Path
 
 import pytest
 
@@ -52,7 +54,7 @@ def wait_for(pred, secs=12.0, s=None):
 
 def test_sleepy_appears_without_keypress(tmp_path):
     with Session(tmp_path, idle_s=IDLE, rc_extra=SWAP) as s:
-        assert wait_for(lambda: any("--no-cmd --idle-s=%d" % IDLE in c for c in s.stub_calls()))
+        assert wait_for(lambda: bool(idle_calls(s)))
         s.child.sendline("print -r -- SEG=$GOBLIN_SEGMENT PLAIN=$GOBLIN_SEGMENT_PLAIN")
         s.child.expect(r"SEG=\[G:sleepy\] PLAIN=\(-_-\)")
         s.wait_prompt()
@@ -61,7 +63,7 @@ def test_sleepy_appears_without_keypress(tmp_path):
 def test_trap_is_idempotent_and_shell_survives(tmp_path):
     with Session(tmp_path, idle_s=1, rc_extra=SWAP) as s:
         time.sleep(3.5)  # several TMOUT periods
-        n = len([c for c in s.stub_calls() if "--no-cmd --idle-s=1" in c])
+        n = len(idle_calls(s))
         assert n == 1
         s.child.sendline("print alive-$?")
         s.child.expect_exact("alive-0")
@@ -80,6 +82,18 @@ def test_next_command_idle_s_counts_wait(tmp_path):
         assert int(re.search(r"--idle-s=(\d+)", c).group(1)) >= IDLE
 
 
+def test_empty_enter_while_asleep_keeps_idle_clock(tmp_path):
+    with Session(tmp_path, idle_s=IDLE, rc_extra=SWAP) as s:
+        assert wait_for(lambda: bool(idle_calls(s)), s=s)   # visibly asleep now
+        s.child.send("\r")
+        drain(s, 0.5)                                       # the redraw MARK can be stale: do not trust it
+        s.child.sendline("true")
+        ex = lambda: [c for c in s.stub_calls() if c.startswith("prompt ") and "--exit=0" in c]
+        assert wait_for(ex, s=s)
+        pr = ex()[-1]
+        assert int(re.search(r"--idle-s=(\d+)", pr).group(1)) >= IDLE, pr
+
+
 def test_time_inside_command_does_not_count(tmp_path):
     with Session(tmp_path, idle_s=60) as s:
         s.run("sleep 3")
@@ -94,26 +108,85 @@ def test_user_tmout_set_before_hook_means_no_trap(tmp_path):
         assert idle_calls(s) == []
 
 
-def test_user_trapalrm_before_hook_still_fires(tmp_path):
+def _user_handler_case(tmp_path, rc_tpl):
+    """Only the user's own ALRM handler (no TMOUT in the rc): ours must stay out, theirs must run."""
     flag = tmp_path / "user-trap.log"
-    rc = 'TRAPALRM() { print -r -- fired >> "%s"; return 0 }\nTMOUT=1' % flag
-    with Session(tmp_path, idle_s=IDLE, rc_before_hook=rc) as s:
-        assert wait_for(lambda: flag.exists())
-        assert s.run("print -r -- T=$TMOUT").count("T=") >= 1
+    with Session(tmp_path, idle_s=IDLE, rc_before_hook=rc_tpl % flag) as s:
+        out = s.run("print -r -- T=${+TMOUT} F=${+functions[TRAPALRM]}")
+        assert "T=0" in out                       # we did not set TMOUT either
+        s.child.sendline("print -r -- ready; kill -ALRM $$; sleep 0.5; print -r -- done")
+        s.child.expect_exact("done")
+        s.wait_prompt()
+        assert wait_for(lambda: flag.exists(), s=s)
+        time.sleep(IDLE + 1.5)
         assert idle_calls(s) == []
 
 
-def test_user_trap_alrm_builtin_is_respected(tmp_path):
-    flag = tmp_path / "user-trap.log"
-    rc = "trap 'print -r -- fired >> \"%s\"' ALRM\nTMOUT=1" % flag
-    with Session(tmp_path, idle_s=IDLE, rc_before_hook=rc) as s:
-        assert wait_for(lambda: flag.exists())
+def test_user_trapalrm_function_only_is_respected(tmp_path):
+    _user_handler_case(tmp_path, 'TRAPALRM() { print -r -- fired >> "%s"; return 0 }')
+
+
+def test_user_trap_alrm_builtin_only_is_respected(tmp_path):
+    _user_handler_case(tmp_path, "trap 'print -r -- fired >> \"%s\"' ALRM")
+
+
+def test_user_tmout_only_is_respected(tmp_path):
+    with Session(tmp_path, idle_s=IDLE, rc_before_hook="TMOUT=3600") as s:
+        out = s.run("print -r -- T=$TMOUT F=${+functions[TRAPALRM]}")
+        assert "T=3600 F=0" in out
+        s.child.sendline("kill -ALRM $$; sleep 0.3; print -r -- done")
+        s.child.expect_exact("done")
+        s.wait_prompt()
         assert idle_calls(s) == []
+
+
+def test_hook_does_not_change_umask(tmp_path):
+    with Session(tmp_path, idle_s=IDLE, rc_before_hook="umask 022") as s:
+        assert "U=022" in s.run("print -r -- U=$(umask)")
 
 
 def test_trap_never_prints_and_returns_zero(tmp_path):
-    with Session(tmp_path, idle_s=1) as s:
-        time.sleep(2.5)
-        s.child.sendline("TRAPALRM; print -r -- RC=$?")
-        s.child.expect(r"RC=0")
+    with Session(tmp_path, idle_s=1, rc_extra=SWAP) as s:
+        assert wait_for(lambda: bool(idle_calls(s)), s=s)   # trap already fired once
+        s.child.sendline("__goblin_asleep=; print -r -- BEGIN; TRAPALRM; print -r -- RC=$?")
+        s.child.expect(r"BEGIN\r?\n(.*?)RC=0")
+        assert s.child.match.group(1).strip() == ""         # nothing printed
         s.wait_prompt()
+
+
+REAL = Path(sys.executable).parent / "goblin"
+
+
+@pytest.mark.skipif(not REAL.exists(), reason="goblin not installed next to the interpreter")
+@pytest.mark.parametrize("minutes,later", [("0.05", None), ("0.05", "0.104")])
+def test_sleepy_appears_for_fractional_idle_minutes(tmp_path, monkeypatch, minutes, later):
+    """The trap must not depend on the baked integer: with idle_minutes raised to 0.104
+    (6.24 s) after `goblin init`, the engine threshold is above the baked 3 and above the
+    trap's firing time, yet sleepy still has to show."""
+    baked = 3
+    from prompt_goblin import config
+    for k, v in (("XDG_STATE_HOME", "state"), ("XDG_CONFIG_HOME", "config")):
+        monkeypatch.setenv(k, str(tmp_path / v))
+    cfgdir = tmp_path / "config" / "prompt-goblin"
+    cfgdir.mkdir(parents=True)
+    (cfgdir / "config.toml").write_text("idle_minutes = %s\n" % minutes)
+    config.refresh_cache(force=True)
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "bin" / "goblin").symlink_to(REAL)
+    rc = 'eval "$(goblin init zsh)"\n'
+    with Session(tmp_path, hook=False, with_stub=False, rc_extra=rc, env_extra={
+            "PATH": "%s/bin:/usr/bin:/bin" % tmp_path}) as s:
+        out = s.run("print -r -- IDLE=$__GOBLIN_IDLE_S T=$TMOUT")
+        assert "IDLE=%d T=%d" % (baked, baked) in out                        # baked value rounded down
+        if later:                                         # config changed after init
+            (cfgdir / "config.toml").write_text("idle_minutes = %s\n" % later)
+            config.refresh_cache(force=True)
+        # Reading the variable is itself a command (it resets the face), so wait a whole
+        # idle period first and retry a few times; no exact-second checks.
+        seen = ""
+        for _ in range(4):
+            time.sleep(baked + 4)
+            seen = s.run("print -r -- P=$GOBLIN_SEGMENT_PLAIN")
+            if "- . -" in seen:
+                break
+        assert "- . -" in seen, seen

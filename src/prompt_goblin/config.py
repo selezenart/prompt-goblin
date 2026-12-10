@@ -106,11 +106,16 @@ def parse_flat_toml(text):
 
 
 def _valid(key, val):
-    if not state._valid_config_value(key, val):
+    """Never raises: any surprise (a huge int, odd type) means invalid -> default."""
+    try:
+        if not state._valid_config_value(key, val):
+            return False
+        if key == "idle_minutes":
+            # Range first: comparing a huge int with a number is safe, isfinite(huge int) is not.
+            return 0 < val <= _MAX_IDLE_MINUTES and math.isfinite(val)
+        return True
+    except Exception:
         return False
-    if key == "idle_minutes":
-        return math.isfinite(val) and 0 < val <= _MAX_IDLE_MINUTES
-    return True
 
 
 def validate(raw):

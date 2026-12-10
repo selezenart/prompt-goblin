@@ -101,6 +101,40 @@ def test_validate_per_key(key, val, ok):
         assert c["events"] is True  # one bad key does not hurt the others
 
 
+HUGE = 10 ** 400
+
+
+@pytest.mark.parametrize("key", sorted(state.DEFAULT_CONFIG))
+@pytest.mark.parametrize("sign", [1, -1])
+def test_huge_int_in_every_key_never_raises(key, sign):
+    c = config.validate({key: sign * HUGE})       # must not raise
+    if key == "mood_decay_prompts" and sign == 1:
+        assert c[key] == HUGE                     # a huge positive count is a valid int
+    else:
+        assert c[key] == state.DEFAULT_CONFIG[key]
+
+
+@pytest.mark.parametrize("key", sorted(state.DEFAULT_CONFIG))
+def test_huge_int_in_toml_and_cache_never_raises(tmp_path, mode, key):
+    write(tmp_path, "%s = %d\ncolor = false\n" % (key, HUGE))
+    c = config.refresh_cache()                    # must not raise
+    if key == "idle_minutes":
+        assert c["idle_minutes"] == 10
+    assert c["color"] is (False if key != "color" else c["color"])  # other keys survive
+    raw = json.load(open(state.cache_path()))
+    raw[key] = HUGE
+    with open(state.cache_path(), "w") as f:
+        f.write(json.dumps(raw))                 # json writes huge ints as plain digits
+    config.refresh_cache()                        # corrupt cache value: repaired, no raise
+    config.refresh_cache(force=True)
+
+
+def test_huge_idle_minutes_keeps_other_keys(tmp_path, mode):
+    write(tmp_path, "idle_minutes = %d\nmood_decay_prompts = 7\n" % HUGE)
+    c = config.refresh_cache()
+    assert c["idle_minutes"] == 10 and c["mood_decay_prompts"] == 7
+
+
 def test_validate_non_dict():
     assert config.validate(None) == state.DEFAULT_CONFIG
     assert config.validate([1]) == state.DEFAULT_CONFIG
