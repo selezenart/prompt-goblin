@@ -164,6 +164,7 @@ All acceptance commands assume that venv is active.
 - Acceptance: `python3 -m pytest tests/test_status_doctor.py tests/test_hotpath.py tests/test_cli_prompt.py -q`, then `goblin doctor; goblin status`
 
 ### T20 Remaining acceptance tests: AC7, AC8 (S)
+- Carried over from round 8 review (nits, re-loaded zsh only): a TMOUT the user sets between loads to exactly the goblin's idle value counts as ours (doctor says `on`); a `trap ... ALRM` added between loads is reported as `off:user-tmout` instead of `off:user-alrm-trap`.
 - Carried over from round 6 review (nit): `tests/test_acceptance_hooks.py:45` compares `/bin/bash` with PATH bash and ignores `GOBLIN_TEST_BASH`; with that variable set to `/bin/bash`, both bash params run `/bin/bash` (local runs only).
 - Carried over from round 7 review (nits, details in 03_review/output/review.md of round 7): a mood event can be logged although saving state failed; a background commit event can name the wrong commit if HEAD moves fast; four test-hygiene points.
 - Carried over from round 5 review (nits): zsh.sh probe cleanup uses an `rm` fork per zsh start (use `zf_rm` from zsh/files); a missing `~/.local/state` is created with the user's umask (create it 0700 like the prompt-goblin dir); end-to-end tests find goblin via `sys.executable`, which misses `pip --user` installs (also try the `sysconfig` scripts dir).
