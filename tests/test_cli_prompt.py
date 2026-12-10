@@ -155,9 +155,10 @@ def test_debug_prints_traceback(tmp_path):
 
 
 def test_init_zsh(tmp_path):
-    cfg = tmp_path / "state" / "prompt-goblin" / "config.cache.json"
+    # config.toml is the source of truth; init rebuilds the cache from it (T19).
+    cfg = tmp_path / "config" / "prompt-goblin" / "config.toml"
     cfg.parent.mkdir(parents=True)
-    cfg.write_text(json.dumps({"v": 1, "idle_minutes": 0.5}))
+    cfg.write_text("idle_minutes = 0.5\n")
     r = run(["init", "zsh"], tmp_path)
     assert r.stdout.startswith("__GOBLIN_IDLE_S=30\n__GOBLIN_PLACEMENT=${GOBLIN_PLACEMENT:-default}\n")
     assert "__goblin_precmd" in r.stdout and r.stderr == ""

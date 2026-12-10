@@ -1,6 +1,7 @@
 """goblin command line. `prompt` and `init` are hand-parsed: no argparse on the hot path."""
 from __future__ import annotations
 
+import json
 import os
 import sys
 
@@ -92,7 +93,7 @@ def cmd_init(shell: str) -> None:
         return
     from . import state
 
-    idle = _idle_seconds(state.read_config_cache())
+    idle = _idle_seconds(_refreshed_config(state))
     parts = ["__GOBLIN_IDLE_S=%d\n__GOBLIN_PLACEMENT=${GOBLIN_PLACEMENT:-default}\n" % idle]
     hooks = os.path.join(os.path.dirname(os.path.abspath(__file__)), "hooks")
     def _read(name: str) -> str:
@@ -126,8 +127,16 @@ def cmd_init(shell: str) -> None:
     sys.stdout.flush()
 
 
-def _stub(*_a, **_k) -> None:
-    return None
+def _refreshed_config(state) -> dict:
+    """Recompile config.cache.json if config.toml changed, return the config. Never raises.
+    Lazy import: `prompt` never loads config.py (design 2.1)."""
+    try:
+        from . import config
+
+        return config.refresh_cache()
+    except Exception:
+        _debug()
+        return state.read_config_cache()
 
 
 def _int(val, default=None):
@@ -138,10 +147,10 @@ def _int(val, default=None):
 
 
 def _record(opts: dict) -> None:
-    """Event-log writer (design 8). Never writes state.json; config refresh is T19's job."""
+    """Event-log writer (design 8). Never writes state.json."""
     from . import events, gitinfo, state
 
-    cfg = state.read_config_cache()
+    cfg = _refreshed_config(state)
     if not cfg.get("events", True):
         return
     ec = _int(opts.get("exit"))
@@ -218,8 +227,231 @@ def cmd_feed() -> None:
 
 def cmd_sleep() -> None:
     _force_and_save("sleepy", 0)
-def cmd_status() -> None: _stub()
-def cmd_doctor() -> None: _stub()
+def cmd_status() -> None:
+    """Mood, counters, last 5 events as stored, and the file paths. Read-only; never raises."""
+    try:
+        from . import config, events, state
+
+        st = state.load_state()
+        c = st["counters"]
+        lines = ["mood      %s (age %d)" % (st["mood"], st["mood_age"]),
+                 "counters  commands=%d fails=%d commits=%d pets=%d"
+                 % (c["commands"], c["fails"], c["commits"], c["pets"])]
+        recent = events.read_recent(5)
+        lines.append("last events (%d):" % len(recent) if recent else "last events: none")
+        for o in recent:
+            lines.append("  %s  %s  %s" % (o.get("ts", ""), o.get("event", ""),
+                                           json.dumps(o.get("data"), ensure_ascii=False, separators=(",", ":"))))
+        lines += ["events    " + events.events_path(), "config    " + config.config_path(),
+                  "state     " + state.state_path()]
+        sys.stdout.write("\n".join(lines) + "\n")
+    except Exception:
+        _debug()
+
+
+_DOCTOR_RUNS = 20
+_DOCTOR_WARN_P95_MS = 50.0
+
+
+def _mode_problem(path):
+    """None if path is missing or private, else a short note. Read-only."""
+    try:
+        m = os.stat(path).st_mode & 0o777
+    except OSError:
+        return None
+    return None if not (m & 0o077) else "mode %04o, expected %s" % (
+        m, "0700" if os.path.isdir(path) else "0600")
+
+
+def _writable(path):
+    """(ok, note): path itself if it exists, else the nearest existing parent."""
+    p = path
+    while p and not os.path.exists(p):
+        parent = os.path.dirname(p)
+        if parent == p:
+            break
+        p = parent
+    return os.access(p, os.W_OK), p
+
+
+def _chk_hook():
+    if os.environ.get("GOBLIN_HOOK") == "1":
+        return "ok", "hook", "GOBLIN_HOOK=1"
+    return "fail", "hook", "GOBLIN_HOOK is not 1: add the `eval \"$(goblin init zsh)\"` line to your rc file (last), then open a new shell"
+
+
+def _chk_hook_shell():
+    v = os.environ.get("GOBLIN_HOOK_SHELL", "")
+    if v in ("zsh", "bash"):
+        return "ok", "hook-shell", v
+    if not v:
+        return "fail", "hook-shell", "GOBLIN_HOOK_SHELL is not set (the hook is not active in this shell)"
+    return "fail", "hook-shell", "unknown value %r (expected zsh or bash)" % v[:20]
+
+
+def _chk_state_dir(state):
+    d = state.state_dir()
+    if not os.path.isdir(d):
+        ok, near = _writable(d)
+        return ("ok" if ok else "fail"), "state-dir", "%s not created yet (made on first prompt)%s" % (
+            d, "" if ok else "; %s is not writable" % near)
+    if not os.access(d, os.W_OK | os.X_OK):
+        return "fail", "state-dir", "%s is not writable" % d
+    prob = _mode_problem(d)
+    return ("warn", "state-dir", "%s %s" % (d, prob)) if prob else ("ok", "state-dir", "%s writable, 0700" % d)
+
+
+def _chk_state_files(state):
+    found, bad = 0, []
+    for p in (state.state_path(), state.cache_path()):
+        if os.path.exists(p):
+            found += 1
+            if not os.access(p, os.W_OK):
+                bad.append("%s not writable" % os.path.basename(p))
+            prob = _mode_problem(p)
+            if prob:
+                bad.append("%s %s" % (os.path.basename(p), prob))
+    if bad:
+        return "warn", "state-files", "; ".join(bad)
+    return "ok", "state-files", "%d of 2 present, writable, 0600" % found
+
+
+def _chk_events(events):
+    p = events.events_path()
+    d = os.path.dirname(p)
+    notes = []
+    level = "ok"
+    if os.path.exists(p):
+        if not os.access(p, os.W_OK):
+            level = "fail"
+            notes.append("log not writable")
+        prob = _mode_problem(p)
+        if prob:
+            level = "warn" if level == "ok" else level
+            notes.append("log " + prob)
+    else:
+        ok, near = _writable(d)
+        if not ok:
+            level = "fail"
+            notes.append("%s is not writable" % near)
+        else:
+            notes.append("not created yet")
+    if os.path.isdir(d):
+        prob = _mode_problem(d)
+        if prob and os.path.basename(d) == "useless-friends":
+            level = "warn" if level == "ok" else level
+            notes.append("folder " + prob)
+    return level, "events-file", "%s (%s)" % (p, ", ".join(notes) or "writable, 0600")
+
+
+def _chk_config(config, state):
+    path = config.config_path()
+    if not os.path.exists(path):
+        return "ok", "config", "%s not present (defaults)" % path
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            raw = config._load_toml(f.read())
+    except Exception:
+        return "warn", "config", "%s does not parse, defaults are used" % path
+    dropped = [k for k in raw if k in state.DEFAULT_CONFIG and not config._valid(k, raw[k])] if isinstance(raw, dict) else []
+    if dropped:
+        return "warn", "config", "invalid value ignored for: " + ", ".join(sorted(dropped))
+    return "ok", "config", path
+
+
+def _chk_python():
+    v = sys.version_info
+    ver = "%d.%d.%d" % (v[0], v[1], v[2])
+    return ("ok" if v >= (3, 9) else "warn"), "python", ver + ("" if v >= (3, 9) else " (3.9+ is supported)")
+
+
+def _chk_shell():
+    login = os.path.basename(os.environ.get("SHELL", "")) or "unknown"
+    hook = os.environ.get("GOBLIN_HOOK_SHELL", "") or "none"
+    return ("ok" if login in ("zsh", "bash") or hook in ("zsh", "bash") else "warn"), "shell", \
+        "login shell %s, hook shell %s" % (login, hook)
+
+
+def _chk_bash_preexec():
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "hooks", "bash-preexec.sh")
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            for line in f.read(2000).splitlines():
+                if line.startswith("# Release:"):
+                    return "ok", "bash-preexec", "vendored " + line.split()[2]
+    except OSError:
+        pass
+    return "warn", "bash-preexec", "vendored copy not found (broken install?)"
+
+
+def _chk_tmout(cfg):
+    idle = _idle_seconds(cfg)
+    raw = os.environ.get("TMOUT")
+    if raw is None:
+        return "ok", "tmout", "TMOUT not exported (baked idle %ds)" % idle
+    if _int(raw) == idle:
+        return "ok", "tmout", "TMOUT=%d matches baked idle" % idle
+    return "warn", "tmout", "TMOUT=%s differs from baked idle %ds (put the eval line last in your rc file)" % (
+        raw[:12], idle)
+
+
+def _chk_timing():
+    import shutil
+    import tempfile
+    import time
+    import subprocess
+
+    exe = os.path.join(os.path.dirname(sys.executable), "goblin")
+    if not os.path.isfile(exe):
+        exe = shutil.which("goblin") or ""
+    cmd = [exe] if exe else [sys.executable, "-c",
+                             "import sys;from prompt_goblin.cli import main;sys.exit(main(sys.argv[1:]))"]
+    args = ["prompt", "--shell=zsh", "--exit=0", "--w1=ls", "--w2=", "--idle-s=0"]
+    times = []
+    with tempfile.TemporaryDirectory(prefix="goblin-doctor-") as tmp:
+        env = dict(os.environ, XDG_STATE_HOME=tmp, XDG_CONFIG_HOME=tmp, XDG_DATA_HOME=tmp,
+                   USELESS_FRIENDS_EVENTS=os.path.join(tmp, "events.jsonl"), NO_COLOR="1")
+        env.pop("GOBLIN_DEBUG", None)
+        for _ in range(_DOCTOR_RUNS):
+            t0 = time.perf_counter()
+            r = subprocess.run(cmd + args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                               stdin=subprocess.DEVNULL, env=env, cwd=tmp, timeout=10)
+            times.append((time.perf_counter() - t0) * 1000.0)
+            if r.returncode != 0:
+                return "warn", "timing", "goblin prompt exited %d" % r.returncode
+    times.sort()
+    p50 = (times[9] + times[10]) / 2.0
+    p95 = times[int(round(0.95 * len(times))) - 1]
+    detail = "p50 %.0f ms, p95 %.0f ms over %d runs" % (p50, p95, len(times))
+    if p95 > _DOCTOR_WARN_P95_MS:
+        return "warn", "timing", detail + " (above %d ms)" % _DOCTOR_WARN_P95_MS
+    return "ok", "timing", detail
+
+
+def cmd_doctor() -> None:
+    """One line per check: `ok|warn|fail  <check>  <detail>`. Read-only, never raises, exit 0."""
+    try:
+        from . import config, events, state
+
+        try:
+            cfg = state.read_config_cache()
+        except Exception:
+            cfg = {}
+        checks = [_chk_hook, _chk_hook_shell, lambda: _chk_state_dir(state), lambda: _chk_state_files(state),
+                  lambda: _chk_events(events), lambda: _chk_config(config, state), _chk_python, _chk_shell]
+        if os.environ.get("GOBLIN_HOOK_SHELL") == "bash":
+            checks.append(_chk_bash_preexec)
+        checks += [lambda: _chk_tmout(cfg), _chk_timing]
+        for chk in checks:
+            try:
+                level, name, detail = chk()
+            except Exception:
+                _debug()
+                level, name, detail = "warn", "check", "check could not run"
+            sys.stdout.write("%-4s  %s  %s\n" % (level, name, detail))
+            sys.stdout.flush()
+    except Exception:
+        _debug()
 
 
 def _quiet_stdout() -> None:

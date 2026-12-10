@@ -207,6 +207,32 @@ def test_log_commit_messages_false_gives_null(env, tmp_path):
     assert "private subject" not in env.log.read_text()
 
 
+def _write_toml(tmp_path, text):
+    d = tmp_path / "config" / "prompt-goblin"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "config.toml").write_text(text)
+
+
+def test_config_toml_events_false_stops_record_end_to_end(env, tmp_path):
+    """T19 carry-over: record must refresh config.cache.json from config.toml itself."""
+    _write_toml(tmp_path, "events = false\n")
+    env.record(exit=0, w1="make")
+    assert not env.log.exists()
+    _write_toml(tmp_path, "events = true\n")       # editing the file takes effect on the next record
+    env.record(exit=0, w1="make")
+    assert [k for k, _ in env.kinds()] == ["command"]
+
+
+@needs_git
+def test_config_toml_log_commit_messages_false_end_to_end(env, tmp_path):
+    repo = tmp_path / "r"
+    make_repo(repo, "private subject")
+    _write_toml(tmp_path, "log_commit_messages = false\n")
+    env.record(w1="git", w2="commit", cwd=repo)
+    assert env.kinds()[-1][0] == "commit" and env.kinds()[-1][1]["message"] is None
+    assert "private subject" not in env.log.read_text()
+
+
 @needs_git
 def test_long_commit_message_cut_to_fit(env, tmp_path):
     repo = tmp_path / "r"
