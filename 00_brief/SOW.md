@@ -1,10 +1,12 @@
-# Statement of Work: prompt-goblin (rev. 2.1)
+# Statement of Work: prompt-goblin (rev. 2.2)
 
 A tiny goblin that lives in your shell prompt. It reacts to what you do in the terminal: it's happy when commands succeed, sulks on non-zero exit codes, panics at norminette errors, and falls asleep when you leave it alone. It is almost useless, and that is the point.
 
 Part of the "useless friends" set (prompt-goblin, commit-garden, campfire). Each is a separate repo and works on its own. prompt-goblin is the one that **writes** events; commit-garden can **read** them.
 
 > **Rev. 2 (2026-12-09)** fixes from the review: a single `$?` capture, mood computed in the prompt call (no one-prompt lag), no full command line in argv, a workable idle model, `errors` always null in v1, hash format fixed, lock-protected log trim, rotation detection for readers, file permissions, segment placement, empty-Enter handling, mood precedence, compiled config cache, bash-preexec, pty-based hook tests, early timing check. **Section 6 changed: copy it into the commit-garden and campfire SOWs too.**
+>
+> **Rev. 2.2 (2026-12-09)** owner decision after round 2 review: the hook sends `w1`/`w2` only when the shell recognises `w1` as a command, alias, function, builtin or keyword; otherwise they are empty and `name` is `null`, whatever the exit code (a mistyped password with `*?[` exits 1, not 127). **§6 changed again: copy it into the commit-garden and campfire SOWs.**
 >
 > **Rev. 2.1 (2026-12-09)** owner decisions on the design: exit 127 sends no words and logs `name: null`, panic/sad beat snort, signal exits skip decay, `GOBLIN_SEGMENT_PLAIN` for starship, plus approved design deviations D1–D7. **Section 6 changed again (`command.name`): copy it into the commit-garden and campfire SOWs too.**
 
@@ -104,7 +106,7 @@ zsh uses `preexec` + `precmd` via `add-zsh-hook` (so existing hooks keep running
 
 `preexec`:
 - Stores the start time and sets the `ran_cmd` flag.
-- Extracts **in the shell**, with no subprocess: the first word (`w1`), the second word (`w2`), and the `rmrf` flag (zsh: `${(z)1}`; bash 3.2: `read -r -a` on the command string). Leading `sudo`, `command`, `env` and `VAR=value` assignments are skipped when picking `w1`. `w2` is passed only when `w1` is `git` and `w2` is `commit` or `push`; otherwise it is empty. When the command exits 127 (command not found, e.g. a password typed by mistake), `w1` and `w2` are sent empty. The full command string is **never** passed to a process: argv is readable by every user on a shared machine.
+- Extracts **in the shell**, with no subprocess: the first word (`w1`), the second word (`w2`), and the `rmrf` flag (zsh: `${(z)1}`; bash 3.2: `read -r -a` on the command string). Leading `sudo`, `command`, `env` and `VAR=value` assignments are skipped when picking `w1`. `w1` (and `w2`) are kept only when the shell recognises `w1` as a command, alias, function, builtin or keyword (zsh: `$+commands` etc. / `whence`; bash: `type -t`), checked in `preexec` with no subprocess; otherwise both are empty. `w2` is passed only when `w1` is `git` and `w2` is `commit` or `push`; otherwise it is empty. When the command exits 127 (command not found, e.g. a password typed by mistake), `w1` and `w2` are sent empty. The full command string is **never** passed to a process: argv is readable by every user on a shared machine.
 - Stores the idle gap (`now - last_prompt_time`).
 
 `precmd`:
@@ -157,7 +159,7 @@ This section is identical in all three SOWs. Change it in all three at once.
 | event | data | Writer |
 | --- | --- | --- |
 | `commit` | `repo`, `branch` (`"HEAD"` when detached), `hash` (short, as `git log --format=%h`), `message` (subject line; `null` when `log_commit_messages = false`) | prompt-goblin |
-| `command` | `name` (first word only; `null` when exit is 127), `exit_code`, `duration_ms` | prompt-goblin |
+| `command` | `name` (first word only; `null` when the shell did not recognise it as a command, which includes every exit 127), `exit_code`, `duration_ms` | prompt-goblin |
 | `mood` | `mood` | prompt-goblin (only when it changes) |
 | `norminette` | `ok` (bool), `errors` (int or null; always null in prompt-goblin v1) | prompt-goblin |
 | `garden` | `stage`, `health` (0..1) | commit-garden (optional, v1.1) |
@@ -181,8 +183,8 @@ This section is identical in all three SOWs. Change it in all three at once.
 
 ## 8. Privacy
 
-- No process ever receives the full command line (argv is visible to other users). Only `w1`, `w2` (for `git commit`/`git push` only) and the `rmrf` flag leave the shell; on exit 127 not even those words.
-- `command` events store only the **first word** (`make`, `git`), never arguments, and `null` for exit 127.
+- No process ever receives the full command line (argv is visible to other users). Only `w1`, `w2` (for `git commit`/`git push` only) and the `rmrf` flag leave the shell; when the first word is not a recognised command (a typo, a password typed by mistake), not even those words.
+- `command` events store only the **first word** (`make`, `git`), never arguments, and `null` when the first word was not a recognised command.
 - Commit subjects are stored. `log_commit_messages = false` stores `message: null`.
 - Event log `0600`, folder `0700`. State and config folders are created as `0700`.
 - Everything stays local. No network code at all.

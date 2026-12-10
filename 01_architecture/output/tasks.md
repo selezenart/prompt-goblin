@@ -81,7 +81,8 @@ All acceptance commands assume that venv is active.
 
 ### T09 bash hook + vendored bash-preexec (L)
 - Goal: `hooks/bash.sh` per design §6.2, plus a vendored, pinned bash-preexec release >= 0.5.0 (header comment with version + source URL). The bash-preexec MIT notice is appended to LICENSE.
-- Owns: `src/prompt_goblin/hooks/bash.sh`, `src/prompt_goblin/hooks/bash-preexec.sh`, `LICENSE`, `tests/test_words_bash.py`, `tests/test_hook_bash.py`.
+- Also (Q1b): keep w1/w2 only when `type -t -- "$w1"` is non-empty (bash 3.2 safe, no subprocess); tests: mistyped secret with `*?[` and an unknown word both send empty w1. Restore a real macOS `/bin/bash` 3.2 CI step in ci.yml with `GOBLIN_TEST_BASH=/bin/bash` (ci.yml is owned here too).
+- Owns: `.github/workflows/ci.yml`, `src/prompt_goblin/hooks/bash.sh`, `src/prompt_goblin/hooks/bash-preexec.sh`, `LICENSE`, `tests/test_words_bash.py`, `tests/test_hook_bash.py`.
 - Tests: the same word/rm table as T07, run under `bash` (and `/bin/bash` 3.2 on macOS when present). The pty tests are the T07 list plus: the user's PROMPT_COMMAND string still runs; the array form still runs (skip if bash < 5.1); the user's own bash-preexec loaded first is not re-sourced; the PS1 prefix is not duplicated when a venv-style prefix is added in front; no "Done"/job lines in the output; bash snort: with a stub that logs `--idle-s`, the value is >= the gap; `GOBLIN_SEGMENT_PLAIN` exported; exit 127 sends empty w1/w2 (Q1), also under bash 3.2.
 - Depends on: T07 (`shellpty.py`, stub). parallel: yes (with T10, T11)
 - Acceptance: `python3 -m pytest tests/test_words_bash.py tests/test_hook_bash.py -q`, and on macOS also `GOBLIN_TEST_BASH=/bin/bash python3 -m pytest tests/test_hook_bash.py -q`

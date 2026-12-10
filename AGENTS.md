@@ -28,9 +28,9 @@ Deliberate break from ICM layout: product code lives at the repo root, not in `0
 
 ## Current state
 
-- 00_brief: SOW rev. 2.1 approved by owner, 2026-12-09.
+- 00_brief: SOW rev. 2.2 approved by owner, 2026-12-09.
 - 01_architecture: approved 2026-12-09 (`01_architecture/output/check.md` = pass).
-- 02_build: round 1 done 2026-12-09 (T01 scaffold, T18 README draft; notes in `02_build/output/`). Next: round 2 (T03, T04, T05, T07, T13, T14, T17). T02 (42-machine env check) waits for the owner. Known broken link: `docs/goblin.gif` until the owner records it.
+- 02_build: rounds 1-2 done 2026-12-09 (T01, T18; T03, T04, T05, T07, T13, T14, T17). Round 2 reviewed + tested: pass. PR from `build/round-2`. Next: round 3 (T06, CLI). T02 (42-machine env check) waits for the owner. Known broken link: `docs/goblin.gif` until the owner records it.
 
 ## The one rule
 

@@ -1,6 +1,28 @@
 from __future__ import annotations
 
+import subprocess
+from pathlib import Path
+
 import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def _repo_head():
+    try:
+        return subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"],
+                              capture_output=True, text=True, check=False).stdout.strip()
+    except OSError:
+        return ""
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _repo_untouched():
+    """Fail the run if any test commits into (or moves HEAD of) the real repo."""
+    before = _repo_head()
+    yield
+    after = _repo_head()
+    assert after == before, "a test changed HEAD of the prompt-goblin repo: %s -> %s" % (before, after)
 
 
 @pytest.fixture(autouse=True)

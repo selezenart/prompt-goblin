@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.os }} / py${{ matrix.python-version }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # ubuntu-24.04, not ubuntu-latest: setup-python has no Python 3.9 build for Ubuntu 26.04,
+        # and 3.9 is the minimum we support (42 machines).
+        os: [ubuntu-24.04, macos-latest]
+        python-version: ["3.9", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install zsh (Ubuntu)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y zsh
+
+      - name: Install package with dev extras
+        run: |
+          python3 -m pip install --upgrade pip
+          python3 -m pip install -e '.[dev]'
+
+      # No GOBLIN_TIMING here, so the timing test stays skipped.
+      - name: Run tests
+        run: python3 -m pytest -q
+
+      # TODO(T09): add a macOS step that runs the bash hook tests against the real
+      # bash 3.2: GOBLIN_TEST_BASH=/bin/bash python3 -m pytest -q <the T09 bash hook test files>
