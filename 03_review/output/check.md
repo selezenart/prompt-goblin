@@ -1,3 +1,3 @@
-fail: 1 medium finding (doctor tmout check cannot see unexported TMOUT, false ok in the R4 case, wrong advice on bash) + 1 low (pet/feed/sleep ignore config.toml events=false until a record refresh)
+pass
 
-Round 8 (T19): CHANGES NEEDED. 0 blocker, 2 should-fix (1 medium, 1 low), 6 nits. See review.md.
+Round 8 fix round 1 (T19): APPROVED. 0 blocker, 0 medium, 1 low (zsh re-source makes GOBLIN_LIVE_SLEEP report off:user-tmout while live sleep still works), 2 nits. Earlier medium and low fixed; nits 3-7 fixed, 8 skipped with reason. See review.md.

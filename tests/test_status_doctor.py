@@ -7,10 +7,8 @@ import re
 import shutil
 import subprocess
 import sys
-import time
 from pathlib import Path
 
-import pexpect
 import pytest
 
 from shellpty import Session
@@ -162,13 +160,12 @@ def test_status_strips_escape_sequences_from_log(run, tmp_path):
 
 
 # ---- real shells: the hook exports GOBLIN_LIVE_SLEEP and doctor reports from it
-_NEED = {"zsh": shutil.which("zsh") is None}
 
-
-def _doctor_in(tmp, shell, rc_pre, hook=True):
+def _doctor_in(tmp, shell, rc_pre, hook=True, reload=False, between=""):
     (tmp / "bin").mkdir(parents=True, exist_ok=True)
     (tmp / "bin" / "goblin").symlink_to(REAL)
-    rc = rc_pre + ('eval "$(goblin init %s)"\n' % shell if hook else "")
+    ev = 'eval "$(goblin init %s)"\n' % shell
+    rc = rc_pre + (ev if hook else "") + ((between + ev) if reload else "")
     env_extra = {"PATH": "%s:/usr/bin:/bin:/usr/sbin:/sbin" % (tmp / "bin"), "SHELL": "/bin/" + shell}
     with Session(tmp, shell=shell, hook=False, with_stub=False, rc_extra=rc, env_extra=env_extra) as s:
         s.child.sendline("goblin doctor | grep -E '^(ok|warn|fail) +(hook|tmout) '; echo DONE_$((40+2))")
@@ -189,6 +186,25 @@ def test_zsh_user_tmout_before_hook_warns_with_zsh_advice(tmp_path):
 def test_zsh_without_user_tmout_live_sleep_on(tmp_path):
     rows = _doctor_in(tmp_path, "zsh", "")
     assert rows["tmout"][0] == "ok" and "live sleep on" in rows["tmout"][1]
+
+
+@pytest.mark.skipif(shutil.which("zsh") is None, reason="no zsh")
+def test_zsh_resourced_rc_still_on_and_no_remove_your_tmout_line(tmp_path):
+    rows = _doctor_in(tmp_path, "zsh", "", reload=True)
+    lvl, detail = rows["tmout"]
+    assert lvl == "ok" and "live sleep on" in detail and "remove" not in detail
+
+
+@pytest.mark.skipif(shutil.which("zsh") is None, reason="no zsh")
+def test_zsh_user_tmout_between_loads_warns(tmp_path):
+    rows = _doctor_in(tmp_path, "zsh", "", reload=True, between="TMOUT=3600\n")
+    assert rows["tmout"][0] == "warn" and "TMOUT" in rows["tmout"][1]
+
+
+def test_doctor_probe_failed_reason_is_mapped(run):
+    lvl, detail = parse(run("doctor", GOBLIN_HOOK="1", GOBLIN_HOOK_SHELL="zsh",
+                            GOBLIN_LIVE_SLEEP="off:probe-failed").stdout)["tmout"]
+    assert lvl == "warn" and "probe" in detail and "reason" not in detail
 
 
 def test_bash_with_tmout_is_info_line_only(tmp_path):

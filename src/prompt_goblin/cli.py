@@ -398,6 +398,7 @@ _LIVE_OFF = {
     "user-tmout": "your own TMOUT is set in zsh",
     "user-trapalrm": "you define your own TRAPALRM",
     "user-alrm-trap": "you have your own `trap ... ALRM`",
+    "probe-failed": "the trap probe could not be read",
     "no-zsh-system": "zsh/system module is unavailable",
     "state-dir": "the state folder is not a private 0700 folder of yours",
     "no-idle": "no valid idle time was baked in",

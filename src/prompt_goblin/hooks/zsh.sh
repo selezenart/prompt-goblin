@@ -92,8 +92,11 @@ __goblin_alrm_free() {
   sysopen -w -o excl,creat,nofollow -m 600 -u fd -- $tf 2>/dev/null || { __goblin_why=state-dir; return 1; }
   if trap >&$fd 2>/dev/null; then
     exec {fd}>&-
-    listing=$(<$tf) 2>/dev/null && [[ $'\n'$listing != *[[:space:]]ALRM* ]] && rc=0
-    (( rc )) && __goblin_why=user-alrm-trap
+    if listing=$(<$tf) 2>/dev/null; then
+      if [[ $'\n'$listing != *[[:space:]]ALRM* ]]; then rc=0; else __goblin_why=user-alrm-trap; fi
+    else
+      __goblin_why=probe-failed
+    fi
   else
     exec {fd}>&-
     __goblin_why=user-alrm-trap
@@ -102,6 +105,13 @@ __goblin_alrm_free() {
   return $rc
 }
 __goblin_why=
+# Re-load (`source ~/.zshrc`): a TMOUT/TRAPALRM that are still exactly the ones we installed
+# (marker + same value + our function body) are ours, not the user's: drop them, then decide anew.
+if [[ -n ${__goblin_tmout_ours:-} ]] && (( ${+TMOUT} )) && [[ $TMOUT == $__goblin_tmout_ours ]] \
+   && (( ${+functions[TRAPALRM]} )) && [[ ${functions[TRAPALRM]} == *__goblin_asleep* ]]; then
+  unset TMOUT; unfunction TRAPALRM 2>/dev/null
+fi
+__goblin_tmout_ours=
 if [[ ${__GOBLIN_IDLE_S:-} != <1-> ]]; then __goblin_why=no-idle
 elif (( ${+TMOUT} )); then __goblin_why=user-tmout
 elif (( ${+functions[TRAPALRM]} )); then __goblin_why=user-trapalrm
@@ -111,6 +121,7 @@ fi
 if [[ -z $__goblin_why ]]; then export GOBLIN_LIVE_SLEEP=on; else export GOBLIN_LIVE_SLEEP=off:$__goblin_why; fi
 if [[ -z $__goblin_why ]]; then
   typeset -g TMOUT=$__GOBLIN_IDLE_S
+  typeset -g __goblin_tmout_ours=$__GOBLIN_IDLE_S
   TRAPALRM() {
     emulate -L zsh
     [[ -n $__goblin_asleep ]] && return 0                # idempotent: TMOUT re-arms every period
