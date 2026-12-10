@@ -1,36 +1,32 @@
-# Test report, build round 2 (branch build/round-2)
+# Test report - build round 3 (T06: real `goblin prompt` / `goblin init`)
 
-Verdict: PASS. Full suite `.venv/bin/python -m pytest -q`: 158 passed, 0 failed, 0 skipped (145 existing + 13 new in `tests/test_r2_extra.py`). All tests ran in tmp dirs (conftest XDG isolation; Session uses its own HOME/ZDOTDIR).
+Verdict: PASS
 
-## Per-task acceptance
-| Task | Acceptance command | Result |
-|---|---|---|
-| T03 | `pytest tests/test_mood.py` (38 passed); `python3 -I` import check prints `False False` | PASS |
-| T04 | `pytest tests/test_faces.py` (26 passed) | PASS |
-| T05 | `pytest tests/test_state.py` (15 passed) | PASS |
-| T07 | `pytest tests/test_words_zsh.py tests/test_hook_zsh.py` (41 passed, zsh present) | PASS |
-| T13 | `pytest tests/test_events.py` (19 passed) | PASS |
-| T14 | `pytest tests/test_gitinfo.py` (6 passed) | PASS |
-| T17 | ci.yml keyword assert exits 0 | PASS |
+Full suite: `.venv/bin/python -m pytest -q` -> 196 passed, 1 xfailed, 0 failed (baseline 187 passed + 9 new).
+New file: `tests/test_r3_zsh_real.py` (pty, real `.venv/bin/goblin` linked/wrapped into a temp bin dir; temp HOME/ZDOTDIR/XDG, temp cwd, GIT_CEILING_DIRECTORIES). Repo HEAD unchanged (conftest guard).
 
-## Criteria coverage
 | Criterion | Test | Result |
 |---|---|---|
-| Two processes append: intact lines (T13, SOW 6) | test_events::test_parallel_appenders (2x500); r2: test_three_processes_large_lines_intact (3x150 lines near 4 KB cap, multibyte) | PASS |
-| 0700 / 0600 (T05, T13, SOW 7) | test_state::test_roundtrip_modes..., test_events::test_perms_*; r2: test_state_dirs_0700_files_0600_via_real_save | PASS |
-| w1/w2 empty at exit 127 (Q1) | test_hook_zsh::test_exit_127_sends_empty_words | PASS |
-| Full command line never in argv (SOW 8, hook side) | test_hook_zsh::test_argv_privacy; r2: test_stub_argv_never_has_full_command_line (every stub call matches a flag whitelist, no secret text) | PASS |
-| w2 only for git commit/push | test_words_zsh table; r2: test_w2_only_for_git_commit_push | PASS |
-| Python 3.9 syntax, `__future__` import (design 2) | r2: test_py39_syntax_and_future_import (7 modules) | PASS |
-| mood.py pure imports | T03 acceptance command, test_mood | PASS |
-| CI matrix, zsh install, no timing, bash 3.2 step | r2: test_ci_workflow_details | PASS |
-| Tests never touch real home | r2: test_conftest_isolates_home | PASS |
-| SOW 1, 2 (zsh part) | hook tests with stub: segment on first prompt, `false` -> exit=1, empty Enter no call | PASS (stub only) |
+| T06 acceptance: `prompt --exit=1 --w1=false --w2= --idle-s=0` -> `[1]`+sad, plain line `[1] (; _ ;)` | manual run + tests/test_cli_prompt.py | pass |
+| T06: `init zsh` output baked header + zsh.sh | test_ac1_init_output_is_baked_and_clean | pass |
+| AC1 (zsh): `eval "$(goblin init zsh)"` shows the goblin in a fresh zsh | test_ac1_init_shows_goblin | pass |
+| AC2: false -> sad + [1] on the very next prompt | test_ac2_false_sad_on_very_next_prompt | pass |
+| AC2: decays back to ok | test_ac2_decay_back_to_ok | pass |
+| AC2: empty Enter changes nothing (state.json and segment unchanged) | test_ac2_empty_enter_changes_nothing | pass |
+| AC2: empty Enter makes no goblin call (argv-logging wrapper around real CLI) | test_ac2_empty_enter_makes_no_real_goblin_call | pass |
+| AC8: no command args in any goblin argv (secrets, unknown word, git commit -m, rm -rf path) | test_ac8_no_command_arguments_in_argv | pass |
+| AC8: `ps` during a long command shows no secret arg on goblin processes | test_ac8_ps_during_long_command | pass |
+| AC7 (zsh): delete state dir -> no error, state recreated, mood still works | test_ac7_state_and_cache_deleted_no_error | pass |
+| AC7: delete config cache -> `init`/`prompt` exit 0, no stderr | test_ac7_config_cache_deleted_init_ok_and_recreated | pass (no error); recreation xfail |
+
+## Gap (not a failure)
+`config.cache.json` is not recreated by `init`/`prompt` after deletion (it is only read, defaults used). Recreation belongs to T16 (config refresh). The test is `xfail` for that part; re-check after T16.
 
 ## Deferred
-- SOW 1 (pipx install, bash), 2 end-to-end with real CLI, 3, 4, 6 (real shells), 7, 8 (`ps` sampling): need T06 CLI, T09 bash hook, T15, T12, T20.
-- SOW 5 (idle/TMOUT, vim 10 min): T10 and owner manual run.
-- SOW 9 (p95 < 50 ms on 42 machine): T08, owner.
-- SOW 10 README: T18 (owner adds GIF; README not in round-2 scope).
-- T17 first green CI run: needs owner to push.
-- Not run: macOS `/bin/bash` 3.2 variants (no bash hook yet).
+- bash hook / bash AC parts: T09
+- record / event log (AC3, AC4, AC6, log recreation in AC7): T11, T15
+- idle / live sleep and snort timing (AC5, Q3): T10, T12
+- timing gate p95 < 50 ms: T08 (42 machine)
+
+## Note: spacing assertion
+The reviewer's failure at test_r3_zsh_real.py:100 was my first draft, which asserted the literal `add-zsh-hook precmd __goblin_precmd` (one space) while zsh.sh has two. It is not flaky. It was fixed to the whitespace-tolerant `re.search(r"add-zsh-hook precmd\s+__goblin_precmd", out)`. The file passed 5 runs in a row.

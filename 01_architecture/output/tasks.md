@@ -88,6 +88,7 @@ All acceptance commands assume that venv is active.
 - Acceptance: `python3 -m pytest tests/test_words_bash.py tests/test_hook_bash.py -q`, and on macOS also `GOBLIN_TEST_BASH=/bin/bash python3 -m pytest tests/test_hook_bash.py -q`
 
 ### T10 zsh live sleep (TMOUT / TRAPALRM) (M)
+- Carried over from round 3 review (low): `cli.py` falls back to 600 s for `idle_minutes` > 1440 while `mood.Cfg.from_dict` keeps the full value. When T10 reads `__GOBLIN_IDLE_S`, make shell and engine use one clamp (shared helper), with a test.
 - Goal: add the live-sleep block of design §6.1 to `zsh.sh`: detection of the user's TMOUT/TRAPALRM/`trap ALRM`, an idempotent trap, `zle reset-prompt`, and a return value of 0.
 - Owns: `src/prompt_goblin/hooks/zsh.sh`, `tests/test_hook_zsh_idle.py`.
 - Tests (pty, stub with `__GOBLIN_IDLE_S=2`): sleepy appears with no keypress (both `GOBLIN_SEGMENT` and `GOBLIN_SEGMENT_PLAIN` updated via `__goblin_set`); the next command's `--idle-s` is >= 2; `sleep 4` typed right after a prompt gives idle-s < 2 (time inside a command does not count); a user TMOUT or TRAPALRM set before the eval → our trap is not installed and their trap still fires; no shell exit on TMOUT.
@@ -160,6 +161,7 @@ All acceptance commands assume that venv is active.
 - Acceptance: `python3 -m pytest tests/test_status_doctor.py tests/test_hotpath.py tests/test_cli_prompt.py -q`, then `goblin doctor; goblin status`
 
 ### T20 Remaining acceptance tests: AC7, AC8 (S)
+- Carried over from round 3 review (low): in `tests/test_r3_zsh_real.py`, the `ps` test can't fail (no goblin process is alive during `sleep 3`): make it catch goblin while it runs (e.g. a slow wrapper) or remove it in favour of the argv-wrapper test; the decay test must check the mood stays non-ok for the full decay count before ok; remove the dead helpers and unused locals.
 - Goal: `test_acceptance_misc.py`: AC7: run a few prompts, delete state.json, config.cache.json and events.jsonl, run again → no stderr, all three recreated, log mode 0600; AC8: a pty shell runs `sleep 3 s3cr3t-arg`, and a background thread samples `ps -eo args` every 50 ms during and after it. No line containing `goblin` contains `s3cr3t`.
 - Owns: `tests/test_acceptance_misc.py`.
 - Depends on: T19. parallel: yes (with T21)
