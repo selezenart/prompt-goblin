@@ -1,27 +1,28 @@
-# Review: build round 5, fix round 3 (`git diff af16deb..HEAD`, commit 552c97a)
+# Review - build round 6, fix round 1 (T12: M2 acceptance tests)
 
-Scope: `src/prompt_goblin/hooks/zsh.sh` (`__goblin_alrm_free`), `tests/test_hook_zsh_idle.py`, and the T10 note "Fix round 3".
-I ran `pytest tests/test_hook_zsh_idle.py tests/test_hook_zsh.py`: 37 passed. The coordinator reports the full suite at 471 passed, 1 skipped, 1 xfailed.
+Diff: `git diff 12b445c..HEAD` (HEAD 81cf34a). Only `tests/test_acceptance_hooks.py` and `02_build/output/T12.md` changed in code and notes.
+Run: `.venv/bin/python -m pytest -q -p no:cacheprovider tests/test_acceptance_hooks.py` gave 18 passed in 68.7 s. `git status` stayed clean afterwards: nothing was written into the repo.
 
 ## Verdict: APPROVED
 
-Counts: blocker 0, should-fix 0. 3 nits are carried over below; none blocks.
+0 blocker, 0 should-fix, 2 nit.
 
-## Previous should-fix N1 (probe file in shared /tmp): fixed
-- **The race is closed.** The probe now lives in `${XDG_STATE_HOME:-$HOME/.local/state}/prompt-goblin`. That is the same directory Python's `state.state_dir()` uses, including the fallback when the variable is relative. Before the probe is opened, the directory must pass the glob qualifier `(N/f:0700:U)`. I verified it in zsh 5.9:
-  - a real 0700 directory owned by the user passes;
-  - a 0755 directory fails;
-  - a symlink to a 0700 directory fails, because qualifiers test the link itself;
-  - a 1700 directory fails.
+## Earlier should-fix findings: all 7 fixed
+1. **AC5 argv check that could not fail:** fixed. `prompt_idle()` (L164-169) reads `--idle-s=N` from the last `prompt --exit=N` call. The merged snort test asserts `< IDLE_S` before the pause and `>= IDLE_S` after it (L303, L307), and its messages now name `goblin prompt`. The implementer's `--idle-s=0` mutation turning these red fits the code.
+2. **Q3 "false after the gap" passing vacuously:** fixed. L279 asserts that the measured gap was at least IDLE_S for the `--exit=1` prompt.
+3. **AC1 not checking the visible face:** fixed. `assert_face_in_prompt` (L216-223) checks that the face is in the drawn PS1 text (bash) and in `$RPROMPT` (zsh), and both AC1 tests call it. In zsh the split happens at the first `RP=[`, which is in the echoed command line, so the check reads "face somewhere after the echo". That still fails when placement is removed, as the mutation proof shows.
+4. **Skip when setuptools is missing:** fixed. It is now `pytest.fail` (L178). From a fixture this shows as an error, which still fails the run.
+5. **3 s idle in tests not about idle:** fixed. `idle_min` defaults to None, so those tests use the 10-minute default (`state.DEFAULT_CONFIG`). Only the four gap tests bake 0.05 min.
+6. **Duplicate snort test:** fixed. The two are merged into `test_ac5_q3_true_after_idle_gap_snorts_once`.
+7. **`/bin/bash` running twice:** fixed. L45 compares `realpath("/bin/bash")` with `realpath(which("bash"))`. On macOS CI, PATH bash is Homebrew's bash 5, whose realpath is under the Homebrew prefix, so `/bin/bash` 3.2 still runs. On Ubuntu the two resolve to the same file and the duplicate is dropped.
 
-  Other users cannot create entries in a directory that passes this check. The file is opened with `sysopen -o excl,creat,nofollow -m 600`. A pre-existing name, whether a regular file, a symlink or a FIFO, makes the open fail with no fallback, so live sleep stays off, and the planted entry is not removed because it is not ours. The new test plants a symlink to a FIFO at the exact probe name and is red without `excl,nofollow`.
-- **zsh/system missing:** `zmodload … || return 1`, so live sleep stays off.
-- **Nothing printed:** every step that could fail sends stderr to `/dev/null`. The glob uses `N`. `exec {fd}>&-` produces no output.
-- **Cleanup:** after a successful open, both branches close the fd and then `rm` the file. The new test checks that no `.alrm-probe-*` file is left behind.
-- **Permissions:** the hook never runs chmod. It only creates the directory (`mkdir -m 700`) when the path does not exist and is not a symlink. An existing directory that is not 0700 or not the user's own is left as it is, and live sleep stays off.
-- **Cost:** the `$(umask)` fork is gone. What remains is one `command rm` per shell start, plus `mkdir` only the first time.
+## Earlier nits
+- 8 (`probes()` sleep): removed, with a comment on why no wait is needed.
+- 9 (shorter waits): done. `idle_gap` is now 3.7 s and the vim `sleep` 4 s. The floor argument for this is in the comment at L160.
+- 10 (AC2 decay loop): done. It is exactly 2 more trues, and the exact count is pinned by the Q3 three-trues test.
+- 11 (overlap with r5): skipped on purpose. The reason is given in T12.md: these are acceptance-level copies, and the r5 copies can go in T20 if the owner wants each case once. Accepted.
+- 12 (stale T12.md): partly done. See new nit 1.
 
-## Carry-overs (nits, not blocking)
-1. `src/prompt_goblin/hooks/zsh.sh:92`: `command rm` forks once per zsh start. `zmodload zsh/files` with `zf_rm` would avoid the fork.
-2. `src/prompt_goblin/hooks/zsh.sh:87`: when `~/.local/state` is missing, `mkdir -p ${d:h}` creates it with the user's umask. Python's `ensure_private_dir` would create it as 0700. This is harmless, because `prompt-goblin/` itself is still 0700, but the two code paths create different permissions.
-3. Carried from the previous review, N4: `tests/test_cli_init_bash.py:11` and the e2e files resolve goblin via `Path(sys.executable).parent`. Correct for venvs and CI, but not for `pip install --user`. `sysconfig.get_path("scripts")` with a `shutil.which` fallback would cover that.
+## New findings
+1. **nit - 02_build/output/T12.md:4 and :9 are still stale.** Line 4 says "29 tests, each in zsh, bash and bash under `/bin/bash`" (it is now 18 when `/bin/bash` is PATH bash). Line 9 says the install "Skips with 'setuptools missing ...'" (it now fails). Fix: update both lines to match fix round 1.
+2. **nit - tests/test_acceptance_hooks.py:45: the dedup ignores `GOBLIN_TEST_BASH`.** It compares `/bin/bash` with `which("bash")`, but `shellpty.Session` runs `os.environ.get("GOBLIN_TEST_BASH") or which("bash")`. With `GOBLIN_TEST_BASH=/bin/bash` exported on a Mac with Homebrew bash, both params run `/bin/bash`: a duplicate run, and Homebrew bash goes untested in that run. CI does not run this file with that variable set, so the impact is local only. Fix: compare against `os.environ.get("GOBLIN_TEST_BASH") or shutil.which("bash")`.

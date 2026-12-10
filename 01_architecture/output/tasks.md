@@ -163,6 +163,7 @@ All acceptance commands assume that venv is active.
 - Acceptance: `python3 -m pytest tests/test_status_doctor.py tests/test_hotpath.py tests/test_cli_prompt.py -q`, then `goblin doctor; goblin status`
 
 ### T20 Remaining acceptance tests: AC7, AC8 (S)
+- Carried over from round 6 review (nit): `tests/test_acceptance_hooks.py:45` compares `/bin/bash` with PATH bash and ignores `GOBLIN_TEST_BASH`; with that variable set to `/bin/bash`, both bash params run `/bin/bash` (local runs only).
 - Carried over from round 5 review (nits): zsh.sh probe cleanup uses an `rm` fork per zsh start (use `zf_rm` from zsh/files); a missing `~/.local/state` is created with the user's umask (create it 0700 like the prompt-goblin dir); end-to-end tests find goblin via `sys.executable`, which misses `pip --user` installs (also try the `sysconfig` scripts dir).
 - Carried over from round 3 review (low): in `tests/test_r3_zsh_real.py`, the `ps` test can't fail (no goblin process is alive during `sleep 3`): make it catch goblin while it runs (e.g. a slow wrapper) or remove it in favour of the argv-wrapper test; the decay test must check the mood stays non-ok for the full decay count before ok; remove the dead helpers and unused locals.
 - Goal: `test_acceptance_misc.py`: AC7: run a few prompts, delete state.json, config.cache.json and events.jsonl, run again → no stderr, all three recreated, log mode 0600; AC8: a pty shell runs `sleep 3 s3cr3t-arg`, and a background thread samples `ps -eo args` every 50 ms during and after it. No line containing `goblin` contains `s3cr3t`.
