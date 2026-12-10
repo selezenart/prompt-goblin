@@ -70,4 +70,21 @@ __goblin_precmd() {
 }
 add-zsh-hook preexec __goblin_preexec
 add-zsh-hook precmd  __goblin_precmd
+# Live sleep (design 6.1): only when the user owns neither TMOUT nor TRAPALRM
+# (a user `trap ... ALRM` defines TRAPALRM in zsh, so the function check covers it).
+# Put the eval last in .zshrc: a TMOUT set afterwards would hit our trap.
+if [[ ${__GOBLIN_IDLE_S:-} == <1-> ]] && (( ! ${+TMOUT} )) && (( ! ${+functions[TRAPALRM]} )); then
+  typeset -g TMOUT=$__GOBLIN_IDLE_S
+  TRAPALRM() {
+    emulate -L zsh
+    [[ -n $__goblin_asleep ]] && return 0                # idempotent: TMOUT re-arms every period
+    __goblin_asleep=1
+    local out
+    out=$(command goblin prompt --shell=zsh --no-cmd --idle-s=$__GOBLIN_IDLE_S </dev/null 2>/dev/null) || return 0
+    __goblin_set "$out"
+    __goblin_apply
+    zle && zle reset-prompt
+    return 0                                             # never non-zero (would act as the signal)
+  }
+fi
 fi
