@@ -4,11 +4,16 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
+import pexpect
 import pytest
+
+from shellpty import Session
 
 REAL = Path(sys.executable).parent / "goblin"
 assert REAL.exists(), "goblin console script missing next to %s: run `pip install -e .`" % sys.executable
@@ -130,11 +135,72 @@ def test_doctor_bad_config_warns(run, tmp_path):
     assert rows["config"][0] == "warn"
 
 
-def test_doctor_tmout_mismatch_warns(run):
-    rows = parse(run("doctor", GOBLIN_HOOK="1", GOBLIN_HOOK_SHELL="zsh", TMOUT="7").stdout)
-    assert rows["tmout"][0] == "warn"
-    rows = parse(run("doctor", GOBLIN_HOOK="1", GOBLIN_HOOK_SHELL="zsh", TMOUT="600").stdout)
-    assert rows["tmout"][0] == "ok"
+def test_doctor_live_sleep_from_hook_variable(run):
+    base = dict(GOBLIN_HOOK="1", GOBLIN_HOOK_SHELL="zsh")
+    on = parse(run("doctor", GOBLIN_LIVE_SLEEP="on", **base).stdout)["tmout"]
+    assert on[0] == "ok" and "baked idle 600s" in on[1]
+    for reason in ("user-tmout", "user-trapalrm", "user-alrm-trap"):
+        lvl, detail = parse(run("doctor", GOBLIN_LIVE_SLEEP="off:" + reason, **base).stdout)["tmout"]
+        assert lvl == "warn" and "live sleep is off" in detail and "eval line last" in detail, reason
+    lvl, detail = parse(run("doctor", GOBLIN_LIVE_SLEEP="off:state-dir", **base).stdout)["tmout"]
+    assert lvl == "warn" and "state folder" in detail
+    lvl, detail = parse(run("doctor", **base).stdout)["tmout"]
+    assert lvl == "warn" and "hook not loaded" in detail
+
+
+def test_doctor_bash_tmout_is_info_not_zsh_advice(run):
+    lvl, detail = parse(run("doctor", GOBLIN_HOOK="1", GOBLIN_HOOK_SHELL="bash",
+                            GOBLIN_LIVE_SLEEP="off:bash", TMOUT="30").stdout)["tmout"]
+    assert lvl == "ok" and "auto-logout" in detail and "eval" not in detail and ".zshrc" not in detail
+
+
+def test_status_strips_escape_sequences_from_log(run, tmp_path):
+    bad = {"v": 1, "ts": "\x1b]0;pwned\x07T", "source": "prompt-goblin", "event": "mood", "data": {"mood": "ok"}}
+    (tmp_path / "events.jsonl").write_text(json.dumps(bad) + "\n")
+    r = run("status")
+    assert r.returncode == 0 and "\x1b" not in r.stdout and "\x07" not in r.stdout and "mood" in r.stdout
+
+
+# ---- real shells: the hook exports GOBLIN_LIVE_SLEEP and doctor reports from it
+_NEED = {"zsh": shutil.which("zsh") is None}
+
+
+def _doctor_in(tmp, shell, rc_pre, hook=True):
+    (tmp / "bin").mkdir(parents=True, exist_ok=True)
+    (tmp / "bin" / "goblin").symlink_to(REAL)
+    rc = rc_pre + ('eval "$(goblin init %s)"\n' % shell if hook else "")
+    env_extra = {"PATH": "%s:/usr/bin:/bin:/usr/sbin:/sbin" % (tmp / "bin"), "SHELL": "/bin/" + shell}
+    with Session(tmp, shell=shell, hook=False, with_stub=False, rc_extra=rc, env_extra=env_extra) as s:
+        s.child.sendline("goblin doctor | grep -E '^(ok|warn|fail) +(hook|tmout) '; echo DONE_$((40+2))")
+        s.child.expect(r"DONE_42\r?\n", timeout=60)
+        out = s.child.before
+    return parse("\n".join(l.strip() for l in out.splitlines() if LINE.match(l.strip())))
+
+
+@pytest.mark.skipif(shutil.which("zsh") is None, reason="no zsh")
+def test_zsh_user_tmout_before_hook_warns_with_zsh_advice(tmp_path):
+    rows = _doctor_in(tmp_path, "zsh", "TMOUT=3600\n")
+    assert rows["hook"][0] == "ok"
+    lvl, detail = rows["tmout"]
+    assert lvl == "warn" and "TMOUT" in detail and "eval line last" in detail and "zsh" in detail
+
+
+@pytest.mark.skipif(shutil.which("zsh") is None, reason="no zsh")
+def test_zsh_without_user_tmout_live_sleep_on(tmp_path):
+    rows = _doctor_in(tmp_path, "zsh", "")
+    assert rows["tmout"][0] == "ok" and "live sleep on" in rows["tmout"][1]
+
+
+def test_bash_with_tmout_is_info_line_only(tmp_path):
+    rows = _doctor_in(tmp_path, "bash", "TMOUT=3600\n")
+    lvl, detail = rows["tmout"]
+    assert lvl == "ok" and "auto-logout" in detail and "eval line last" not in detail and "zsh-only" in detail
+
+
+def test_no_hook_in_shell_reports_not_loaded(tmp_path):
+    rows = _doctor_in(tmp_path, "bash", "", hook=False)
+    assert rows["hook"][0] == "fail"
+    assert rows["tmout"][0] == "warn" and "hook not loaded" in rows["tmout"][1]
 
 
 def test_doctor_timing_leaves_real_state_alone_and_prints_no_secrets(run, tmp_path):

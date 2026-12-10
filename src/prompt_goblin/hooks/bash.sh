@@ -7,7 +7,7 @@
 if [[ $- == *i* ]] && command -v goblin >/dev/null 2>&1 \
    && [[ -n ${bash_preexec_imported:-}${__bp_imported:-} && -z ${__goblin_loaded:-} ]]; then
 __goblin_loaded=1
-export GOBLIN_HOOK=1 GOBLIN_HOOK_SHELL=bash GOBLIN_SEGMENT_PLAIN=
+export GOBLIN_HOOK=1 GOBLIN_HOOK_SHELL=bash GOBLIN_SEGMENT_PLAIN= GOBLIN_LIVE_SLEEP=off:bash
 GOBLIN_SEGMENT=; __goblin_ran=; __goblin_started=; __goblin_prev=; __goblin_last=$SECONDS
 __goblin_w1=; __goblin_w2=; __goblin_rmrf=; __goblin_t0=0; __goblin_idle=0; __goblin_r=
 

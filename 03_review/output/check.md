@@ -1,3 +1,3 @@
-pass
+fail: 1 medium finding (doctor tmout check cannot see unexported TMOUT, false ok in the R4 case, wrong advice on bash) + 1 low (pet/feed/sleep ignore config.toml events=false until a record refresh)
 
-Round 7 (T15 + CI): APPROVED. 0 blocker, 0 should-fix, 8 nits (see review.md). Before merging, verify that the actions/checkout@v7 and actions/setup-python@v7 tags resolve (nit 1).
+Round 8 (T19): CHANGES NEEDED. 0 blocker, 2 should-fix (1 medium, 1 low), 6 nits. See review.md.

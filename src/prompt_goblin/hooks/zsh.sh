@@ -80,25 +80,36 @@ add-zsh-hook precmd  __goblin_precmd
 # Put the eval last in .zshrc: a TMOUT set afterwards would hit our trap.
 __goblin_alrm_free() {
   emulate -L zsh
-  zmodload zsh/system 2>/dev/null || return 1
+  typeset -g __goblin_why=
+  zmodload zsh/system 2>/dev/null || { __goblin_why=no-zsh-system; return 1; }
   local d=${XDG_STATE_HOME:-$HOME/.local/state}
   [[ $d == /* ]] || d=$HOME/.local/state
   d=$d/prompt-goblin
   if [[ ! -e $d && ! -L $d ]]; then command mkdir -p -- ${d:h} 2>/dev/null; command mkdir -m 700 -- $d 2>/dev/null; fi
   local -a ok; ok=($d(N/f:0700:U))                       # a real dir (not a symlink), ours, mode 0700
-  (( $#ok )) || return 1
+  (( $#ok )) || { __goblin_why=state-dir; return 1; }
   local tf=$d/.alrm-probe-$$-$RANDOM fd listing rc=1
-  sysopen -w -o excl,creat,nofollow -m 600 -u fd -- $tf 2>/dev/null || return 1
+  sysopen -w -o excl,creat,nofollow -m 600 -u fd -- $tf 2>/dev/null || { __goblin_why=state-dir; return 1; }
   if trap >&$fd 2>/dev/null; then
     exec {fd}>&-
     listing=$(<$tf) 2>/dev/null && [[ $'\n'$listing != *[[:space:]]ALRM* ]] && rc=0
+    (( rc )) && __goblin_why=user-alrm-trap
   else
     exec {fd}>&-
+    __goblin_why=user-alrm-trap
   fi
   command rm -f -- $tf 2>/dev/null
   return $rc
 }
-if [[ ${__GOBLIN_IDLE_S:-} == <1-> ]] && (( ! ${+TMOUT} )) && (( ! ${+functions[TRAPALRM]} )) && __goblin_alrm_free; then
+__goblin_why=
+if [[ ${__GOBLIN_IDLE_S:-} != <1-> ]]; then __goblin_why=no-idle
+elif (( ${+TMOUT} )); then __goblin_why=user-tmout
+elif (( ${+functions[TRAPALRM]} )); then __goblin_why=user-trapalrm
+else __goblin_alrm_free || : ${__goblin_why:=state-dir}
+fi
+# Status for `goblin doctor` (a child process cannot see shell variables): on | off:<reason>.
+if [[ -z $__goblin_why ]]; then export GOBLIN_LIVE_SLEEP=on; else export GOBLIN_LIVE_SLEEP=off:$__goblin_why; fi
+if [[ -z $__goblin_why ]]; then
   typeset -g TMOUT=$__GOBLIN_IDLE_S
   TRAPALRM() {
     emulate -L zsh

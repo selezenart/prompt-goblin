@@ -198,7 +198,7 @@ def _force_and_save(mood_name: str, pets: int) -> None:
     st["last_prompt_ts"] = time.time()
     st["last_segment"] = faces.render_plain(r.display, None)
     state.save_state(st)
-    if r.mood != prev and state.read_config_cache().get("events", True):
+    if r.mood != prev and _refreshed_config(state).get("events", True):
         from . import events
 
         events.append_event("mood", {"mood": r.mood})
@@ -227,6 +227,11 @@ def cmd_feed() -> None:
 
 def cmd_sleep() -> None:
     _force_and_save("sleepy", 0)
+def _clean(v) -> str:
+    """Printable text only: control and escape characters become '?' (a log line is untrusted)."""
+    return "".join(c if (c.isprintable() and c not in "\x7f") else "?" for c in str(v))[:300]
+
+
 def cmd_status() -> None:
     """Mood, counters, last 5 events as stored, and the file paths. Read-only; never raises."""
     try:
@@ -240,8 +245,9 @@ def cmd_status() -> None:
         recent = events.read_recent(5)
         lines.append("last events (%d):" % len(recent) if recent else "last events: none")
         for o in recent:
-            lines.append("  %s  %s  %s" % (o.get("ts", ""), o.get("event", ""),
-                                           json.dumps(o.get("data"), ensure_ascii=False, separators=(",", ":"))))
+            lines.append("  %s  %s  %s" % (_clean(o.get("ts", "")), _clean(o.get("event", "")),
+                                           _clean(json.dumps(o.get("data"), ensure_ascii=False,
+                                                             separators=(",", ":")))))
         lines += ["events    " + events.events_path(), "config    " + config.config_path(),
                   "state     " + state.state_path()]
         sys.stdout.write("\n".join(lines) + "\n")
@@ -277,7 +283,9 @@ def _writable(path):
 def _chk_hook():
     if os.environ.get("GOBLIN_HOOK") == "1":
         return "ok", "hook", "GOBLIN_HOOK=1"
-    return "fail", "hook", "GOBLIN_HOOK is not 1: add the `eval \"$(goblin init zsh)\"` line to your rc file (last), then open a new shell"
+    sh = os.path.basename(os.environ.get("SHELL", ""))
+    sh = sh if sh in ("zsh", "bash") else "zsh"
+    return "fail", "hook", "GOBLIN_HOOK is not 1: add the `eval \"$(goblin init %s)\"` line to your rc file (last), then open a new shell" % sh
 
 
 def _chk_hook_shell():
@@ -313,6 +321,8 @@ def _chk_state_files(state):
                 bad.append("%s %s" % (os.path.basename(p), prob))
     if bad:
         return "warn", "state-files", "; ".join(bad)
+    if not found:
+        return "ok", "state-files", "none yet (made on first prompt)"
     return "ok", "state-files", "%d of 2 present, writable, 0600" % found
 
 
@@ -384,15 +394,35 @@ def _chk_bash_preexec():
     return "warn", "bash-preexec", "vendored copy not found (broken install?)"
 
 
+_LIVE_OFF = {
+    "user-tmout": "your own TMOUT is set in zsh",
+    "user-trapalrm": "you define your own TRAPALRM",
+    "user-alrm-trap": "you have your own `trap ... ALRM`",
+    "no-zsh-system": "zsh/system module is unavailable",
+    "state-dir": "the state folder is not a private 0700 folder of yours",
+    "no-idle": "no valid idle time was baked in",
+}
+
+
 def _chk_tmout(cfg):
+    """Live-sleep status, from GOBLIN_LIVE_SLEEP exported by the hook (a child process cannot see
+    unexported shell variables such as TMOUT)."""
     idle = _idle_seconds(cfg)
-    raw = os.environ.get("TMOUT")
-    if raw is None:
-        return "ok", "tmout", "TMOUT not exported (baked idle %ds)" % idle
-    if _int(raw) == idle:
-        return "ok", "tmout", "TMOUT=%d matches baked idle" % idle
-    return "warn", "tmout", "TMOUT=%s differs from baked idle %ds (put the eval line last in your rc file)" % (
-        raw[:12], idle)
+    base = "baked idle %ds" % idle
+    v = os.environ.get("GOBLIN_LIVE_SLEEP")
+    if v is None:
+        return "warn", "tmout", "hook not loaded in this shell, live-sleep status unknown (%s)" % base
+    if v == "on":
+        return "ok", "tmout", "live sleep on (%s)" % base
+    if v == "off:bash":
+        return "ok", "tmout", ("live sleep is zsh-only, bash snorts on the next command (%s); "
+                               "a TMOUT in bash is its own auto-logout, unrelated to the goblin" % base)
+    reason = v[4:] if v.startswith("off:") else v
+    why = _LIVE_OFF.get(reason, "reason %r" % reason[:20])
+    if reason in ("user-tmout", "user-trapalrm", "user-alrm-trap"):
+        return "warn", "tmout", ("live sleep is off: %s (%s). Snort still works. For live sleep, remove it "
+                                 "and keep the eval line last in .zshrc" % (why, base))
+    return "warn", "tmout", "live sleep is off: %s (%s)" % (why, base)
 
 
 def _chk_timing():
@@ -420,7 +450,8 @@ def _chk_timing():
             if r.returncode != 0:
                 return "warn", "timing", "goblin prompt exited %d" % r.returncode
     times.sort()
-    p50 = (times[9] + times[10]) / 2.0
+    import statistics
+    p50 = statistics.median(times)
     p95 = times[int(round(0.95 * len(times))) - 1]
     detail = "p50 %.0f ms, p95 %.0f ms over %d runs" % (p50, p95, len(times))
     if p95 > _DOCTOR_WARN_P95_MS:
@@ -437,17 +468,19 @@ def cmd_doctor() -> None:
             cfg = state.read_config_cache()
         except Exception:
             cfg = {}
-        checks = [_chk_hook, _chk_hook_shell, lambda: _chk_state_dir(state), lambda: _chk_state_files(state),
-                  lambda: _chk_events(events), lambda: _chk_config(config, state), _chk_python, _chk_shell]
+        checks = [("hook", _chk_hook), ("hook-shell", _chk_hook_shell),
+                  ("state-dir", lambda: _chk_state_dir(state)), ("state-files", lambda: _chk_state_files(state)),
+                  ("events-file", lambda: _chk_events(events)), ("config", lambda: _chk_config(config, state)),
+                  ("python", _chk_python), ("shell", _chk_shell)]
         if os.environ.get("GOBLIN_HOOK_SHELL") == "bash":
-            checks.append(_chk_bash_preexec)
-        checks += [lambda: _chk_tmout(cfg), _chk_timing]
-        for chk in checks:
+            checks.append(("bash-preexec", _chk_bash_preexec))
+        checks += [("tmout", lambda: _chk_tmout(cfg)), ("timing", _chk_timing)]
+        for cname, chk in checks:
             try:
                 level, name, detail = chk()
             except Exception:
                 _debug()
-                level, name, detail = "warn", "check", "check could not run"
+                level, name, detail = "warn", cname, "could not run"
             sys.stdout.write("%-4s  %s  %s\n" % (level, name, detail))
             sys.stdout.flush()
     except Exception:

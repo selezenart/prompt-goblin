@@ -323,6 +323,13 @@ def test_goblin_own_command_no_mood_event(env):
     assert env.events() == []
 
 
+@pytest.mark.parametrize("cmd", ["pet", "feed", "sleep"])
+def test_config_toml_events_false_respected_by_pet_feed_sleep(env, tmp_path, cmd):
+    _write_toml(tmp_path, "events = false\n")
+    r = env.run(cmd)
+    assert r.stderr == "" and not env.log.exists()
+
+
 @pytest.mark.parametrize("cmd,mood", [("pet", "love"), ("feed", "love"), ("sleep", "sleepy")])
 def test_pet_feed_sleep_emit_mood_event(env, cmd, mood):
     r = env.run(cmd)
