@@ -152,7 +152,7 @@ def test_hook_does_not_leave_options_changed(tmp_path):
 
 
 def test_empty_enter_resets_idle_clock(tmp_path):
-    with Session(tmp_path, idle_s=1) as s:
+    with Session(tmp_path, idle_s=1, rc_before_hook="TMOUT=3600") as s:  # user TMOUT: live sleep off
         import time
         time.sleep(3.2)
         s.enter()

@@ -14,11 +14,12 @@ import pytest
 from shellpty import Session
 
 ROOT = Path(__file__).resolve().parent.parent
-REAL = ROOT / ".venv" / "bin" / "goblin"
+REAL = Path(sys.executable).parent / "goblin"
+
+assert REAL.exists(), "goblin console script missing next to %s: run `pip install -e .`" % sys.executable
 
 pytestmark = [
     pytest.mark.skipif(shutil.which("zsh") is None, reason="zsh not installed"),
-    pytest.mark.skipif(not REAL.exists(), reason=".venv/bin/goblin missing"),
 ]
 
 PROBE = (

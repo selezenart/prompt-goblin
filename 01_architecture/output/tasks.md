@@ -66,6 +66,7 @@ All acceptance commands assume that venv is active.
 - Acceptance: `python3 -m pytest tests/test_words_zsh.py tests/test_hook_zsh.py -q`
 
 ### T08 Timing gate (S, needs-owner: yes) — go/no-go for M2
+- Owner decision 2026-12-10: deferred. Round 5 starts before T08 runs. If T08 later says NO-GO, T08b reworks the prompt path on top of round 5. Local dev-Mac measure for reference: p95 23.8 ms (02_build/output/T06.md).
 - Goal: `tests/test_timing.py`, skipped unless `GOBLIN_TIMING=1`. It finds the installed `goblin` with `shutil.which` and runs it 5× warm-up then 20× with `--exit=1 --w1=false` in a temp XDG state. It asserts p95 < 50 ms and prints p50/p95.
 - Owner: runs it on a 42 machine after `pipx install .` (home on NFS), plus `python3 -X importtime -c "import prompt_goblin.cli" 2> 02_build/output/T08-importtime.txt`. Records the numbers and the verdict in the note.
 - Owns: `tests/test_timing.py`, `02_build/output/T08-timing.md`.
@@ -88,7 +89,7 @@ All acceptance commands assume that venv is active.
 - Acceptance: `python3 -m pytest tests/test_words_bash.py tests/test_hook_bash.py -q`, and on macOS also `GOBLIN_TEST_BASH=/bin/bash python3 -m pytest tests/test_hook_bash.py -q`
 
 ### T10 zsh live sleep (TMOUT / TRAPALRM) (M)
-- Carried over from round 3 review (low): `cli.py` falls back to 600 s for `idle_minutes` > 1440 while `mood.Cfg.from_dict` keeps the full value. When T10 reads `__GOBLIN_IDLE_S`, make shell and engine use one clamp (shared helper), with a test.
+- Idle clamp carry-over moved to T16 (cache compile clamps it).
 - Goal: add the live-sleep block of design §6.1 to `zsh.sh`: detection of the user's TMOUT/TRAPALRM/`trap ALRM`, an idempotent trap, `zle reset-prompt`, and a return value of 0.
 - Owns: `src/prompt_goblin/hooks/zsh.sh`, `tests/test_hook_zsh_idle.py`.
 - Tests (pty, stub with `__GOBLIN_IDLE_S=2`): sleepy appears with no keypress (both `GOBLIN_SEGMENT` and `GOBLIN_SEGMENT_PLAIN` updated via `__goblin_set`); the next command's `--idle-s` is >= 2; `sleep 4` typed right after a prompt gives idle-s < 2 (time inside a command does not count); a user TMOUT or TRAPALRM set before the eval → our trap is not installed and their trap still fires; no shell exit on TMOUT.
@@ -135,6 +136,7 @@ All acceptance commands assume that venv is active.
 ## Milestone 4: config + cache, doctor/status, tests, CI, README
 
 ### T16 Config parser and cache compile (M)
+- Carried over from round 3 review (low, moved here from T10): clamp `idle_minutes` when compiling the cache (finite, > 0, <= 1440, else the default), so `cli.py` and `mood.Cfg.from_dict` read the same value. Test it.
 - Goal: `config.py` per design §3.4 and §4.2.
 - Owns: `src/prompt_goblin/config.py`, `tests/test_config.py`.
 - Tests: the SOW §9 example parses the same with tomllib and with the fallback (force the fallback via monkeypatch); comments, `#` inside strings, floats, bad lines → defaults; unknown keys ignored; validation per key; `refresh_cache` rewrites only when `(mtime_ns,size)` changed, writes defaults when config.toml is missing, and repairs a corrupt cache.
@@ -161,6 +163,7 @@ All acceptance commands assume that venv is active.
 - Acceptance: `python3 -m pytest tests/test_status_doctor.py tests/test_hotpath.py tests/test_cli_prompt.py -q`, then `goblin doctor; goblin status`
 
 ### T20 Remaining acceptance tests: AC7, AC8 (S)
+- Carried over from round 5 review (nits): zsh.sh probe cleanup uses an `rm` fork per zsh start (use `zf_rm` from zsh/files); a missing `~/.local/state` is created with the user's umask (create it 0700 like the prompt-goblin dir); end-to-end tests find goblin via `sys.executable`, which misses `pip --user` installs (also try the `sysconfig` scripts dir).
 - Carried over from round 3 review (low): in `tests/test_r3_zsh_real.py`, the `ps` test can't fail (no goblin process is alive during `sleep 3`): make it catch goblin while it runs (e.g. a slow wrapper) or remove it in favour of the argv-wrapper test; the decay test must check the mood stays non-ok for the full decay count before ok; remove the dead helpers and unused locals.
 - Goal: `test_acceptance_misc.py`: AC7: run a few prompts, delete state.json, config.cache.json and events.jsonl, run again → no stderr, all three recreated, log mode 0600; AC8: a pty shell runs `sleep 3 s3cr3t-arg`, and a background thread samples `ps -eo args` every 50 ms during and after it. No line containing `goblin` contains `s3cr3t`.
 - Owns: `tests/test_acceptance_misc.py`.

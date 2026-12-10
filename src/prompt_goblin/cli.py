@@ -74,10 +74,12 @@ def cmd_prompt(opts: dict) -> None:
 def _idle_seconds(cfg: dict) -> int:
     """Baked idle threshold in seconds: 1..1440 minutes, else the 10 minute default. Never raises."""
     try:
+        import math
+
         minutes = float(cfg.get("idle_minutes", 10))
         if not (minutes == minutes) or minutes in (float("inf"), float("-inf")) or minutes > 1440:
             return 600
-        return max(1, int(round(minutes * 60)))
+        return max(1, int(math.ceil(minutes * 60)))
     except Exception:
         return 600
 
@@ -90,14 +92,33 @@ def cmd_init(shell: str) -> None:
     idle = _idle_seconds(state.read_config_cache())
     parts = ["__GOBLIN_IDLE_S=%d\n__GOBLIN_PLACEMENT=${GOBLIN_PLACEMENT:-default}\n" % idle]
     hooks = os.path.join(os.path.dirname(os.path.abspath(__file__)), "hooks")
-    names = ["zsh.sh"] if shell == "zsh" else ["bash-preexec.sh", "bash.sh"]
-    for name in names:
+    def _read(name: str) -> str:
         path = os.path.join(hooks, name)
         if not os.path.isfile(path):
-            continue
+            return ":\n"   # a missing hook file (broken install) must still be valid shell inside `if`
         with open(path, "r", encoding="utf-8") as f:
             text = f.read()
-        parts.append(text if text.endswith("\n") else text + "\n")
+        return text if text.endswith("\n") else text + "\n"
+
+    if shell == "zsh":
+        parts.append(_read("zsh.sh"))
+    else:
+        # design 6.2: the vendored bash-preexec has top-level `return`s, which would abort the
+        # user's .bashrc when eval'ed. Wrap it in a function (its `return`s only leave that
+        # function), call it once, drop it. A bash-preexec the user already loaded wins.
+        parts.append(
+            "__goblin_init() {\n"
+            "[[ $- == *i* ]] || return 0\n"
+            "command -v goblin >/dev/null 2>&1 || return 0\n"
+            'if [[ -z "${bash_preexec_imported:-}${__bp_imported:-}" ]]; then\n'
+            + _read("bash-preexec.sh")
+            + "fi\n"
+            # bash-preexec must never rewrite HISTCONTROL (it strips ignorespace, which people
+            # use to keep secrets out of history). It installs at the first prompt, after this.
+            + "declare -F __bp_adjust_histcontrol >/dev/null 2>&1 && __bp_adjust_histcontrol() { :; }\n"
+            + _read("bash.sh")
+            + "}\n__goblin_init\nunset -f __goblin_init\n"
+        )
     sys.stdout.write("".join(parts))
     sys.stdout.flush()
 
@@ -106,10 +127,57 @@ def _stub(*_a, **_k) -> None:
     return None
 
 
-def cmd_record(ns=None) -> None: _stub()
-def cmd_pet() -> None: _stub()
-def cmd_feed() -> None: _stub()
-def cmd_sleep() -> None: _stub()
+def _record(opts: dict) -> None:
+    """Event-log writer. No-op until T15 wires it."""
+    return None
+
+
+def cmd_record(ns=None) -> None:
+    """Fully silent: never prints, never raises."""
+    try:
+        opts = {k: getattr(ns, k, "") for k in ("exit", "w1", "w2", "duration")}
+        _record(opts)
+    except Exception:
+        _debug()
+
+
+def _force_and_save(mood_name: str, pets: int) -> None:
+    import time
+
+    from . import faces, mood, state
+
+    st = state.load_state()
+    r = mood.force(mood_name)
+    st["mood"] = r.mood
+    st["mood_age"] = r.mood_age
+    st["counters"]["pets"] += pets
+    st["last_prompt_ts"] = time.time()
+    st["last_segment"] = faces.render_plain(r.display, None)
+    state.save_state(st)
+
+
+def _say(lines: tuple) -> None:
+    import random
+
+    sys.stdout.write(random.choice(lines) + "\n")
+
+
+def cmd_pet() -> None:
+    from . import faces
+
+    _force_and_save("love", 1)
+    _say(faces.PET_LINES)
+
+
+def cmd_feed() -> None:
+    from . import faces
+
+    _force_and_save("love", 1)
+    _say(faces.FEED_LINES)
+
+
+def cmd_sleep() -> None:
+    _force_and_save("sleepy", 0)
 def cmd_status() -> None: _stub()
 def cmd_doctor() -> None: _stub()
 
@@ -132,16 +200,24 @@ def _debug() -> None:
 def _dispatch_other(argv: list) -> None:
     import argparse
 
+    class _Quiet(argparse.ArgumentParser):
+        def error(self, message):
+            raise SystemExit(0)
+
+    if argv and argv[0] == "record":      # silent: unknown args and bad values are ignored
+        rp = _Quiet(prog="goblin record", add_help=False)
+        for f in ("--exit", "--w1", "--w2", "--duration"):
+            rp.add_argument(f, default="")
+        ns, _extra = rp.parse_known_args(argv[1:])
+        cmd_record(ns)
+        return
     p = argparse.ArgumentParser(prog="goblin")
     sub = p.add_subparsers(dest="cmd")
     sub.add_parser("init").add_argument("shell", choices=("zsh", "bash"))
-    rec = sub.add_parser("record")
-    for f in ("--exit", "--w1", "--w2", "--duration"):
-        rec.add_argument(f, default="")
     for name in ("pet", "feed", "sleep", "status", "doctor"):
         sub.add_parser(name)
     ns = p.parse_args(argv)
-    table = {"record": lambda: cmd_record(ns), "pet": cmd_pet, "feed": cmd_feed,
+    table = {"pet": cmd_pet, "feed": cmd_feed,
              "sleep": cmd_sleep, "status": cmd_status, "doctor": cmd_doctor}
     fn = table.get(ns.cmd)
     if fn:

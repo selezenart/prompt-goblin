@@ -58,7 +58,8 @@ __goblin_precmd() {
     if [[ -z $__goblin_started ]]; then __goblin_started=1
       __goblin_set "$(command goblin prompt --shell=zsh --no-cmd </dev/null 2>/dev/null)"
       __goblin_last=$EPOCHSECONDS; fi
-    __goblin_last=$EPOCHSECONDS; __goblin_apply; return $ec; fi
+    [[ -n $__goblin_asleep ]] || __goblin_last=$EPOCHSECONDS   # a visibly asleep goblin keeps its idle clock (snort on next command)
+    __goblin_apply; return $ec; fi
   local -i ms; (( ms = (EPOCHREALTIME - __goblin_t0) * 1000 ))
   (( ec == 127 )) && __goblin_w1= __goblin_w2=           # Q1
   command goblin record --exit=$ec "--w1=$__goblin_w1" "--w2=$__goblin_w2" --duration=$ms \
@@ -70,4 +71,47 @@ __goblin_precmd() {
 }
 add-zsh-hook preexec __goblin_preexec
 add-zsh-hook precmd  __goblin_precmd
+# Live sleep (design 6.1): only when the user owns neither TMOUT, TRAPALRM nor a
+# `trap ... ALRM` (zsh 5.9: that does NOT define TRAPALRM, and `$(trap)` is empty
+# because the subshell drops traps, so the plain `trap` listing goes through a file).
+# The file lives in the user's private 0700 state folder (never shared /tmp) and is
+# opened O_EXCL|O_NOFOLLOW, so a planted file/symlink/FIFO is refused, never opened.
+# Init time only, never the hot path. If anything is unclear, live sleep stays off.
+# Put the eval last in .zshrc: a TMOUT set afterwards would hit our trap.
+__goblin_alrm_free() {
+  emulate -L zsh
+  zmodload zsh/system 2>/dev/null || return 1
+  local d=${XDG_STATE_HOME:-$HOME/.local/state}
+  [[ $d == /* ]] || d=$HOME/.local/state
+  d=$d/prompt-goblin
+  if [[ ! -e $d && ! -L $d ]]; then command mkdir -p -- ${d:h} 2>/dev/null; command mkdir -m 700 -- $d 2>/dev/null; fi
+  local -a ok; ok=($d(N/f:0700:U))                       # a real dir (not a symlink), ours, mode 0700
+  (( $#ok )) || return 1
+  local tf=$d/.alrm-probe-$$-$RANDOM fd listing rc=1
+  sysopen -w -o excl,creat,nofollow -m 600 -u fd -- $tf 2>/dev/null || return 1
+  if trap >&$fd 2>/dev/null; then
+    exec {fd}>&-
+    listing=$(<$tf) 2>/dev/null && [[ $'\n'$listing != *[[:space:]]ALRM* ]] && rc=0
+  else
+    exec {fd}>&-
+  fi
+  command rm -f -- $tf 2>/dev/null
+  return $rc
+}
+if [[ ${__GOBLIN_IDLE_S:-} == <1-> ]] && (( ! ${+TMOUT} )) && (( ! ${+functions[TRAPALRM]} )) && __goblin_alrm_free; then
+  typeset -g TMOUT=$__GOBLIN_IDLE_S
+  TRAPALRM() {
+    emulate -L zsh
+    [[ -n $__goblin_asleep ]] && return 0                # idempotent: TMOUT re-arms every period
+    __goblin_asleep=1
+    local out
+    # Fixed large idle (design 5.6): the engine alone decides, so a rounded-down
+    # baked value can never fall below its threshold and hide the sleepy face.
+    out=$(command goblin prompt --shell=zsh --no-cmd --idle-s=999999999 </dev/null 2>/dev/null) || return 0
+    __goblin_set "$out"
+    __goblin_apply
+    zle && zle reset-prompt
+    return 0                                             # never non-zero (would act as the signal)
+  }
+fi
 fi
