@@ -1,7 +1,9 @@
 name: CI
 
 on:
+  # Branch pushes are covered by their pull request; only main gets its own push run.
   push:
+    branches: [main]
   pull_request:
 
 permissions:
@@ -19,9 +21,9 @@ jobs:
         os: [ubuntu-24.04, macos-latest]
         python-version: ["3.9", "3.12"]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
 

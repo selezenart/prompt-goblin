@@ -1,2 +1,3 @@
 pass
-APPROVED round 6 fix round 1 (81cf34a): all 7 should-fix findings fixed, 18 passed in 68.7 s, 2 nits (stale T12.md lines 4/9, /bin/bash dedup ignores GOBLIN_TEST_BASH). See review.md.
+
+Round 7 (T15 + CI): APPROVED. 0 blocker, 0 should-fix, 8 nits (see review.md). Before merging, verify that the actions/checkout@v7 and actions/setup-python@v7 tags resolve (nit 1).

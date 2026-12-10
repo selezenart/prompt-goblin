@@ -1,28 +1,32 @@
-# Review - build round 6, fix round 1 (T12: M2 acceptance tests)
+# Review: build round 7 (T15 record -> shared event log, CI tweak)
 
-Diff: `git diff 12b445c..HEAD` (HEAD 81cf34a). Only `tests/test_acceptance_hooks.py` and `02_build/output/T12.md` changed in code and notes.
-Run: `.venv/bin/python -m pytest -q -p no:cacheprovider tests/test_acceptance_hooks.py` gave 18 passed in 68.7 s. `git status` stayed clean afterwards: nothing was written into the repo.
+Diff: `git diff main...build/round-7` (commits a997622, c5da415). References: design.md §2.1, §4.3, §7, §8, §9, §15 (Q1, Q1b, Q4, Q5); SOW rev. 2.2 §5.4, §5.5, §6, §7, §8, §9. Task note: 02_build/output/T15.md. Tests were not run (the tester runs in parallel).
 
 ## Verdict: APPROVED
 
-0 blocker, 0 should-fix, 2 nit.
+No blockers and no should-fix findings. 8 nits, listed below. None of them blocks the merge.
 
-## Earlier should-fix findings: all 7 fixed
-1. **AC5 argv check that could not fail:** fixed. `prompt_idle()` (L164-169) reads `--idle-s=N` from the last `prompt --exit=N` call. The merged snort test asserts `< IDLE_S` before the pause and `>= IDLE_S` after it (L303, L307), and its messages now name `goblin prompt`. The implementer's `--idle-s=0` mutation turning these red fits the code.
-2. **Q3 "false after the gap" passing vacuously:** fixed. L279 asserts that the measured gap was at least IDLE_S for the `--exit=1` prompt.
-3. **AC1 not checking the visible face:** fixed. `assert_face_in_prompt` (L216-223) checks that the face is in the drawn PS1 text (bash) and in `$RPROMPT` (zsh), and both AC1 tests call it. In zsh the split happens at the first `RP=[`, which is in the echoed command line, so the check reads "face somewhere after the echo". That still fails when placement is removed, as the mutation proof shows.
-4. **Skip when setuptools is missing:** fixed. It is now `pytest.fail` (L178). From a fixture this shows as an error, which still fails the run.
-5. **3 s idle in tests not about idle:** fixed. `idle_min` defaults to None, so those tests use the 10-minute default (`state.DEFAULT_CONFIG`). Only the four gap tests bake 0.05 min.
-6. **Duplicate snort test:** fixed. The two are merged into `test_ac5_q3_true_after_idle_gap_snorts_once`.
-7. **`/bin/bash` running twice:** fixed. L45 compares `realpath("/bin/bash")` with `realpath(which("bash"))`. On macOS CI, PATH bash is Homebrew's bash 5, whose realpath is under the Homebrew prefix, so `/bin/bash` 3.2 still runs. On Ubuntu the two resolve to the same file and the duplicate is dropped.
+## What was checked and holds
 
-## Earlier nits
-- 8 (`probes()` sleep): removed, with a comment on why no wait is needed.
-- 9 (shorter waits): done. `idle_gap` is now 3.7 s and the vim `sleep` 4 s. The floor argument for this is in the comment at L160.
-- 10 (AC2 decay loop): done. It is exactly 2 more trues, and the exact count is pinned by the Q3 three-trues test.
-- 11 (overlap with r5): skipped on purpose. The reason is given in T12.md: these are acceptance-level copies, and the r5 copies can go in T20 if the owner wants each case once. Accepted.
-- 12 (stale T12.md): partly done. See new nit 1.
+- **Contract v1 lines** (`cli.py:140-166`): `command` {name, exit_code, duration_ms}, `norminette` {ok, errors:null}, `commit` {repo, branch, hash, message}, `mood` {mood}. `v`, `ts` with offset and `source` come from `events.make_line`. `name` is `w1[:64]`. It is null when the exit is 127 or `w1` is empty, which is how Q1b delivers unrecognised commands. `duration_ms` is clamped to >= 0. When `--exit` can't be parsed, nothing is logged.
+- **Signal exits** (Q5): `record` still writes the command event. `cmd_prompt` never reaches the mood append for 130/146/148 (`cli.py:55`).
+- **Display-only snort and live sleepy** (Q4): no mood event. `r.changed` compares persisted moods only (`mood.py` step). `--no-cmd` never enters the save branch.
+- **Config switches**: `events=false` returns before anything is written in record, prompt and pet/feed/sleep. `log_commit_messages=false` sets `message` to null. Both read the JSON cache, as design §8 says ("until M4").
+- **git**: runs only when `is_commit` is true (exit 0 plus `git commit` or an alias). It runs in `os.getcwd()` with an argv list (no shell), a 2 s timeout, stdin from DEVNULL and stdout/stderr captured (`gitinfo.py:17-34`).
+- **Never raises, never prints**: `cmd_record` catches everything, and `_Quiet` argparse swallows usage errors. `append_event` and `maybe_trim` swallow errors. `record` imports only events, gitinfo and state, and never calls `save_state`.
+- **Hot path**: `events` is imported lazily, only after `save_state` and only when `r.changed and events`. There is no trim on the prompt path, as design §9 requires. `tests/test_hotpath.py` is unchanged and already covers the mood-change case (design §2.1).
+- **pet/feed/sleep**: a mood event is written only when the persisted mood really changes, followed by `maybe_trim`. This matches SOW §6 ("only when it changes") and design §4.3. It is an owner-visible choice and is listed in the T15 open points. The always-emit reading from `force().changed=True` would contradict §6, so the implementation is the right default.
+- **Privacy**: events carry only the first word, the exit code and the duration. There are no arguments, no w2 and no full command line. The 127 test checks that both the typed word and the argument are absent. Commit messages are cut so each line stays <= 4095 bytes (`test_long_commit_message_cut_to_fit` uses multibyte text).
+- **Tests are isolated**: `conftest._isolated_home` points XDG_* and USELESS_FRIENDS_EVENTS at tmp. Git uses GIT_CEILING_DIRECTORIES, GIT_CONFIG_GLOBAL=/dev/null and NOSYSTEM. The pty tests use their own HOME and PATH. The repo-HEAD guard in conftest still applies.
+- **Tests can fail**: the stub `git` proves git does not run for non-commits; exit 130 from `ok` would otherwise give `sad`; snort with mood `ok` would catch display-driven events; the pet/feed/sleep second-run check would catch always-emit. The pty waits are polls and every one is asserted.
 
-## New findings
-1. **nit - 02_build/output/T12.md:4 and :9 are still stale.** Line 4 says "29 tests, each in zsh, bash and bash under `/bin/bash`" (it is now 18 when `/bin/bash` is PATH bash). Line 9 says the install "Skips with 'setuptools missing ...'" (it now fails). Fix: update both lines to match fix round 1.
-2. **nit - tests/test_acceptance_hooks.py:45: the dedup ignores `GOBLIN_TEST_BASH`.** It compares `/bin/bash` with `which("bash")`, but `shellpty.Session` runs `os.environ.get("GOBLIN_TEST_BASH") or which("bash")`. With `GOBLIN_TEST_BASH=/bin/bash` exported on a Mac with Homebrew bash, both params run `/bin/bash`: a duplicate run, and Homebrew bash goes untested in that run. CI does not run this file with that variable set, so the impact is local only. Fix: compare against `os.environ.get("GOBLIN_TEST_BASH") or shutil.which("bash")`.
+## Findings (most severe first)
+
+1. **nit**: `.github/workflows/ci.yml:24,26`: `actions/checkout@v7` and `actions/setup-python@v7` could not be verified from here (no network). If either major tag does not exist, every matrix job fails at "Set up job" before any test runs. Suggestion: before merging, confirm both tags exist (`gh api repos/actions/checkout/git/ref/tags/v7`, same for setup-python) or check the first PR run. The Python 3.9 risk is unchanged by this diff: ubuntu-24.04 is pinned on purpose (the comment covers the 26.04 gap). On macos-latest (arm64), 3.9 resolves from the existing darwin arm64 builds. 3.9 has been EOL since 2025-10, so new builds will not appear, but existing ones keep resolving. The push filter `branches: [main]` is fine: `pull_request` has no branch filter, so stacked PRs (round 7 on round 6) still run.
+2. **nit**: `src/prompt_goblin/cli.py:67-70` and `:191-195`: the mood event is "only on a persisted change", but `state.save_state` swallows write errors (`state.py` save_state). With an unwritable state directory, the event is still appended while nothing is persisted. The previous mood then stays the default `ok`, so each failing command logs another `sad` event. Suggestion (T19/T20, state.py owner): have `save_state` return a bool and gate the append on it.
+3. **nit**: `src/prompt_goblin/cli.py:158-160`: `head_commit` runs in the background after the prompt has returned. A fast follow-up command (`git commit --amend`, `git checkout`, the next commit in AC6) can move HEAD first, so the event reports the wrong hash or message. This is inherent to the background design. Suggestion: add it to the README "Known gaps" (T18) so it is a documented limit.
+4. **nit**: `src/prompt_goblin/cli.py:144`: `record` reads only the JSON cache. Until T19 wires `config.refresh_cache()`, changing `events = false` or `log_commit_messages = false` in config.toml has no effect. This is planned (design §8, T15 open points), but it is a privacy switch. Suggestion: do not tag a release from main between round 7 and T19.
+5. **nit**: `tests/test_acceptance_events.py:241-259`: `test_events_false_and_message_null_switches` only covers `log_commit_messages=false`. `events=false` is never exercised end-to-end, although the T15 note lists "events/message switches" under the acceptance tests. The manual save and restore of `os.environ` (lines 248-254) is also redundant, because the autouse fixture already sets `XDG_STATE_HOME` to the same path. Suggestion: rename it to `test_message_null_switch`, or add an `events=false` session that asserts no log appears. Use `monkeypatch` instead of clearing `os.environ`.
+6. **nit**: `tests/test_record.py:93-96`: the `env` fixture calls `sys.path.insert(0, SRC)` on every test and never removes the entry, so `sys.path` grows by one entry per test. Suggestion: use `monkeypatch.syspath_prepend(SRC)`.
+7. **nit**: `tests/test_acceptance_events.py:23-24`: the module-level `assert REAL.exists()` turns a missing console script (for example a `pip --user` install) into a collection error for the whole module instead of a skip. This ties to the T20 carry-over about finding goblin through `sys.executable`. Suggestion: use `pytest.skip(..., allow_module_level=True)` locally, or keep the assert in CI only.
+8. **nit**: `tests/test_acceptance_events.py:196-204`: in AC6 each shell runs its commits one after another, and the two shells only overlap incidentally. Single short `O_APPEND` writes almost never interleave, so the test checks whole lines and counts but cannot really detect interleaving. Suggestion: keep it, but describe it in the docstring as a smoke test. The unit test `test_parallel_appenders` (T13) is the real proof.

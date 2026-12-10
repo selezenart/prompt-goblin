@@ -65,6 +65,9 @@ def cmd_prompt(opts: dict) -> None:
             st["last_prompt_ts"] = time.time()
             st["last_segment"] = plain
             state.save_state(st)
+            if r.changed and cfg_d.get("events", True):
+                from . import events    # lazy: design 2.1, only on a persisted mood change
+                events.append_event("mood", {"mood": r.mood})
         except Exception:
             _debug()
     sys.stdout.write(out)
@@ -127,9 +130,40 @@ def _stub(*_a, **_k) -> None:
     return None
 
 
+def _int(val, default=None):
+    try:
+        return int(str(val).strip())
+    except Exception:
+        return default
+
+
 def _record(opts: dict) -> None:
-    """Event-log writer. No-op until T15 wires it."""
-    return None
+    """Event-log writer (design 8). Never writes state.json; config refresh is T19's job."""
+    from . import events, gitinfo, state
+
+    cfg = state.read_config_cache()
+    if not cfg.get("events", True):
+        return
+    ec = _int(opts.get("exit"))
+    if ec is None:                      # garbage argv: nothing sensible to log
+        return
+    w1 = opts.get("w1") or ""
+    w2 = opts.get("w2") or ""
+    ms = max(0, _int(opts.get("duration"), 0))
+    name = None if (ec == 127 or not w1) else w1[:64]
+    events.append_event("command", {"name": name, "exit_code": ec, "duration_ms": ms})
+    try:
+        if w1 == "norminette":
+            events.append_event("norminette", {"ok": ec == 0, "errors": None})
+        if gitinfo.is_commit(w1, w2, ec, cfg.get("commit_aliases", [])):
+            info = gitinfo.head_commit(os.getcwd())
+            if info:
+                if not cfg.get("log_commit_messages", True):
+                    info["message"] = None
+                events.append_event("commit", info)
+    except Exception:
+        _debug()
+    events.maybe_trim()
 
 
 def cmd_record(ns=None) -> None:
@@ -147,6 +181,7 @@ def _force_and_save(mood_name: str, pets: int) -> None:
     from . import faces, mood, state
 
     st = state.load_state()
+    prev = st["mood"]
     r = mood.force(mood_name)
     st["mood"] = r.mood
     st["mood_age"] = r.mood_age
@@ -154,6 +189,11 @@ def _force_and_save(mood_name: str, pets: int) -> None:
     st["last_prompt_ts"] = time.time()
     st["last_segment"] = faces.render_plain(r.display, None)
     state.save_state(st)
+    if r.mood != prev and state.read_config_cache().get("events", True):
+        from . import events
+
+        events.append_event("mood", {"mood": r.mood})
+        events.maybe_trim()
 
 
 def _say(lines: tuple) -> None:
