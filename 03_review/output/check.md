@@ -1,1 +1,2 @@
-fail: 7 should-fix (medium) open in round 6 T12 tests - assertions that cannot fail (AC5 argv, Q3 false-after-gap, AC1 face visibility), AC1 install skips instead of failing, 3 s idle flake risk in non-idle tests, duplicate snort test, duplicate /bin/bash param on Linux. See review.md.
+pass
+APPROVED round 6 fix round 1 (81cf34a): all 7 should-fix findings fixed, 18 passed in 68.7 s, 2 nits (stale T12.md lines 4/9, /bin/bash dedup ignores GOBLIN_TEST_BASH). See review.md.
