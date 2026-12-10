@@ -1,63 +1,33 @@
-# Review: build round 3, T06 (`git diff build/round-2...build/round-3`, HEAD 5c6462c)
+# Review: build round 3, fix round 1 (`git diff 5c6462c..9564826`)
 
-Verdict: **CHANGES NEEDED** (0 high, 1 medium, 3 low, 4 nit).
+Verdict: **APPROVED** (0 high, 0 medium, 3 low, 1 nit open).
 
-Scope: `src/prompt_goblin/cli.py`, `tests/test_cli_prompt.py`, `tests/test_hotpath.py`, `02_build/output/T06.md`.
-Checked against design §2.1, §3.7, §5, §6 (output protocol), §7, §10, §15 (Q1/Q1b/Q3/Q5) and SOW rev. 2.2 §4-§8.
+Scope: `src/prompt_goblin/cli.py`, `tests/test_hotpath.py`, `tests/test_cli_prompt.py`, the new `tests/test_r3_zsh_real.py`, and `02_build/output/T06.md` "Fix round 1".
+Full suite: 209 passed, 1 xfailed. HEAD did not move (95648260).
 
-## What holds (verified by running it, not only by reading)
+## Previous findings
 
-- The output protocol matches `hooks/zsh.sh:38` (`__goblin_set`): exactly `seg + "\n" + plain`, with no trailing newline, the escaped line first and the plain line second. On any failure stdout is empty, so both variables are emptied.
-- Exit code: `main` returns 0 for every probe I ran: garbage, `--help`, `nonsense`, empty argv, a 5000-digit `--exit`, `--idle-s=1e400`, `--idle-s=nan`, non-UTF-8 bytes in argv (via surrogateescape) and a 200 KB `--w1`. `--w1=-rf`, `--w2=--x` and `--w1 -x` are read as values. w1 and w2 never reach stdout or state.json.
-- Badge and mood rules are wired correctly through `mood.step`. I ran an end-to-end sequence in an isolated XDG dir:
-  - sad, then sad age 1, then sad age 2, then ok on the 3rd `true` (AC2 decay).
-  - Exit 130 leaves mood, age and counters untouched and shows no badge (Q5).
-  - `w1=goblin` with exit 2 shows `[2]` but changes nothing (§5.4).
-  - Idle >= threshold plus `make` shows snort and persists `happy`.
-  - Idle plus exit 1 shows sad at once (Q3).
-  - `--no-cmd` never writes state.
-  - `--no-cmd --idle-s=<large>` shows sleepy without persisting it.
-- Counters follow §7 (commands, fails, commits). Snort is never persisted.
-- Hot path: for `prompt`, `sys.modules` contains no argparse, typing or other forbidden module. The test also asserts the stdout content, so a crash cannot make it pass by accident.
-- `init`:
-  - The baked idle value goes through `"%d" % int`, so config text can never reach the emitted script.
-  - A string `idle_minutes` such as `"$(echo PWNED)"` is rejected by `state.read_config_cache`, and the default 600 is used.
-  - A missing or corrupt cache also gives 600.
-  - `__GOBLIN_PLACEMENT=${GOBLIN_PLACEMENT:-default}` is an assignment: the user's value is neither word-split nor run as a command.
-- `GOBLIN_DEBUG=1` only adds a traceback on stderr. On failure, stdout stays empty.
-- Tests use `tmp_path` XDG dirs via conftest and a temp cwd, so nothing touches the real home or repo. Full suite: 195 passed, 1 xfailed, 1 failed. The failure is the tester's untracked `tests/test_r3_zsh_real.py:100`: it expects one space where `zsh.sh:72` has two. That file is not part of this diff.
+| # | Was | Status |
+|---|---|---|
+| 1 | medium: the hot-path test had only a mood-change case | **Fixed.** The no-change case (`--exit=0 --w1=ls`) uses the strict list. The mood-change case allows only `prompt_goblin.events`, `datetime` and `_datetime`. `events.py` imports `datetime` lazily (line 27) and `fcntl`/`tempfile` only inside trim (lines 91-92), so T15's lazy import will pass, while a top-level `fcntl`/`tempfile` would still be caught. The implementer's red check (temporarily adding `import argparse`/`typing`) is plausible: both cases assert the stdout content, so neither can pass by accident. |
+| 2 | low: idle overflow in `init` | **Fixed, but the fix adds a new low.** `_idle_seconds` never raises, and 1e307, 1e200, inf and nan all give 600. See finding A. |
+| 3 | low: BrokenPipe written to stderr at shutdown | **Fixed.** `main` flushes inside the try and calls `os.dup2`s devnull onto fd 1 on BrokenPipeError. `test_closed_stdout_no_stderr` closes the reader before the child writes, so it exercises the real path. |
+| 4 | low: the garbage test masked other tokens, and its argv was not really non-UTF-8 | **Fixed.** Each hostile token now runs next to a valid `--exit=1` and must produce the normal output. `test_non_utf8_argv_bytes` passes real bytes. |
+| 5 | nit: debug traceback on SystemExit | **Fixed.** |
+| 6-8 | nits: `--rmrf=0` counted as set, negative or huge exit badge, stub style | **Skipped. The reasons hold.** The hook only sends bare `--rmrf` and `$?` (0-255), and T11/T15/T19 own and replace the stubs. |
+
+## Isolation of `tests/test_r3_zsh_real.py`
+
+- **Isolated:** `shellpty.base_env` sets HOME, XDG_STATE/CONFIG/DATA_HOME, USELESS_FRIENDS_EVENTS and `GIT_CEILING_DIRECTORIES=tmp`, with `GIT_CONFIG_NOSYSTEM=1` and `GIT_CONFIG_GLOBAL=/dev/null`. ZDOTDIR points to `tmp/zdot`, zsh starts with `-d` so no global rc files load, and cwd is `tmp/work`. `git commit -m s3cr3tmsg` therefore cannot reach the real repo, and conftest also guards HEAD. The two direct `subprocess.run` cases override the XDG paths, and the real HOME is never written because state goes to XDG.
+- **Uses the real CLI:** `.venv/bin/goblin` is an editable install of `src/`, so these tests run the code under review, not a stub.
+- **Can fail:** AC2 sad on the next prompt, empty-Enter making no goblin call (wrapper argv log), AC8 argv leak (asserts that the log is non-empty and contains `--w1=echo`, so it cannot pass with an empty log), and AC7 state recreation all assert concrete values. There are two exceptions, see findings B and C.
 
 ## Findings (most severe first)
 
-1. **medium (should-fix)** `tests/test_hotpath.py:27-28`: the only hot-path case is a run that changes the mood (fresh state `ok`, then `--exit=1`, then `sad`).
-   - Design §2.1 asks for two cases: a no-change run checked against the full forbidden list, and a mood-change run where only `.events`/`datetime` may be added.
-   - T15 will add the lazy `events.append_event("mood", ...)` on `r.changed` (design §7). This exact run will then import `prompt_goblin.events` and `datetime`, which are both in `FORBIDDEN`, and the test will fail.
-   - T15's brief says "`test_hotpath.py` still passes (owned by T06; run it, don't edit it)", so T15 cannot fix it.
-   - The test also cannot prove the rule "events only when the mood changed" today.
-   - Fix: make this case a no-change run (for example `--exit=0 --w1=ls` on fresh state, asserting line 2 is `(o . o)`). Add the second, mood-change case now with an allowance list (`prompt_goblin.events`, `datetime` and what they import), so T15 does not need to edit the file.
+A. **low (should-fix)** `src/prompt_goblin/cli.py:78`: `minutes > 1440` falls back to 600 s instead of clamping, and nothing else applies that limit. `mood.Cfg.from_dict` (mood.py:44) still uses the full value. With `idle_minutes = 2000`, the baked `__GOBLIN_IDLE_S` is 600 (live sleepy after 10 min, once T10 reads it), but the engine's snort threshold is 120000 s. The shell and the engine then disagree, silently. Design §6 says `round(idle_minutes*60), min 1` with no maximum, and SOW §7 sets no maximum either. Fix: clamp to the cap (`min(minutes, 1440)`) instead of resetting to the default, and apply the same cap in `mood.Cfg.from_dict` (or in `state._valid_config_value`) so both sides agree. Alternatively, raise the cap above any realistic value and document it. No effect today, because `zsh.sh` does not read `__GOBLIN_IDLE_S` yet.
 
-2. **low (should-fix)** `src/prompt_goblin/cli.py:80`: `int(round(float(idle_minutes) * 60))` has no upper bound, and `state._valid_config_value` accepts any finite positive number.
-   - `idle_minutes = 1e307` overflows to `inf`, which raises `OverflowError`. `init` then prints nothing and the user silently gets no goblin.
-   - `1e200` bakes a 200-digit `__GOBLIN_IDLE_S`, which zsh and bash arithmetic (T10 live sleepy) cannot hold.
-   - Fix: clamp the value, for example `idle = min(max(1, ...), 7 * 24 * 3600)`, computed inside a try/except that falls back to 600. A bad cache value then never costs the whole hook.
+B. **low** `tests/test_r3_zsh_real.py:165-172` (`test_ac8_ps_during_long_command`): the hook runs `goblin` only in precmd, so 0.8 s into `sleep 3` there is normally no goblin process to inspect. `gob` is then empty, and `not any(...)` passes no matter what. The argv-log test above (lines 150-162) already covers AC8 properly. Fix: assert that `gob` is non-empty (for example, make the wrapper sleep so a `record` is alive during the `ps` call), or delete the test.
 
-3. **low** `src/prompt_goblin/cli.py:70-71`: when the reader closes the pipe early (`goblin prompt ... | true`), the write fails inside `main` and is caught. The unflushed buffer is then flushed again at interpreter shutdown, after `main` returned, and Python prints `Exception ignored while flushing sys.stdout: BrokenPipeError` to stderr.
-   - Design §10 says `prompt` never writes anything to stderr. The hook sends stderr to /dev/null, so the impact is cosmetic.
-   - Fix: in the `except` path of `main`, point stdout at devnull inside a try (`os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())`). This is the pattern the Python docs give for SIGPIPE.
+C. **low** `tests/test_r3_zsh_real.py:110-120` (`test_ac2_decay_back_to_ok`): the loop stops at the first `0|(o . o)`, so it still passes if decay is broken and sad clears on the first `true`. AC2 requires sad on the trigger prompt and the next 2 prompts, then ok on the 3rd `true`. Fix: run exactly 3 `true`s and assert that `seen == ["0|(; _ ;)", "0|(; _ ;)", "0|(o . o)"]`.
 
-4. **low** `tests/test_cli_prompt.py:91-97`: the garbage case `["prompt", "\xff", "--=", "-", "--exit=1e9999999999"]` only proves silence because its last token raises.
-   - If `"\xff"`, `"--="` or `"-"` started to raise, the test would still pass.
-   - `"\xff"` as a Python str is encoded as valid UTF-8 (`ÿ`), so non-UTF-8 argv is not tested at all.
-   - Fix: give `--exit=1e9999999999` its own case. Add a case that passes bytes (`os.fsencode` or `b"--w1=\xff\xfe"`) with a valid `--exit=1` and asserts the normal two-line output. My probe shows both behave correctly today.
-
-5. **nit** `src/prompt_goblin/cli.py:142-143`: with `GOBLIN_DEBUG=1`, `goblin --help` and every argparse usage error print a `SystemExit: 0` traceback, which looks like a crash to a developer. Fix: add `except SystemExit: pass` before the `BaseException` handler, or skip `_debug()` for `SystemExit`.
-
-6. **nit** `src/prompt_goblin/cli.py:22-23`: a bool flag given with a value (`--rmrf=0`, `--no-cmd=false`) counts as set. The hook never sends that form. A one-line comment ("value ignored") or `if name in _BOOL_FLAGS and not eq` would make the intent explicit.
-
-7. **nit** `src/prompt_goblin/cli.py:48`: `--exit=-1` or a 23-digit exit renders `[-1]` or `[99999999999999999999999]`. The hook only sends `$?` (0-255), so this is harmless. Optional guard: if the exit is outside `0 <= exit <= 255`, treat the call as a failure.
-
-8. **nit** `src/prompt_goblin/cli.py:95-104`: `_stub(*_a, **_k)` adds nothing over `pass` or `return None`, and the one-line `def ...: _stub()` form breaks PEP 8 (E704). T11, T15 and T19 replace these stubs, so fix them only if you touch them anyway.
-
-## Not findings (deliberately deferred, matches tasks.md)
-
-- The lazy `mood` event on a persisted change (§7) belongs to T15, `config.refresh_cache()` in `init` to T19, and `bash.sh`/`bash-preexec.sh` to T09. `02_build/output/T06.md` records all three.
+D. **nit** `tests/test_r3_zsh_real.py:45-67, 126, 129, 132`: dead code. Unused: `real_session` (with its unused `_S` class and `s = None`), `_env_path`, the `tmpbin` fixture, and the locals `before_state`, `seg` and `n`. Delete them.

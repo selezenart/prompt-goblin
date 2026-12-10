@@ -30,7 +30,7 @@ Deliberate break from ICM layout: product code lives at the repo root, not in `0
 
 - 00_brief: SOW rev. 2.2 approved by owner, 2026-12-09.
 - 01_architecture: approved 2026-12-09 (`01_architecture/output/check.md` = pass).
-- 02_build: rounds 1-2 done 2026-12-09 (T01, T18; T03, T04, T05, T07, T13, T14, T17). Round 2 reviewed + tested: pass. PR from `build/round-2`. Next: round 3 (T06, CLI). T02 (42-machine env check) waits for the owner. Known broken link: `docs/goblin.gif` until the owner records it.
+- 02_build: rounds 1-3 done (round 3 = T06 CLI, 2026-12-10). Round 2: PR #1 (`build/round-2`). Round 3: `build/round-3`, stacked on round 2, reviewed + tested: pass; open lows carried into T10 and T20. Next: round 4 = T08 timing gate on a 42 machine (owner), then round 5 (T09, T10, T11, T16). T02 waits for the owner. Known broken link: `docs/goblin.gif`.
 
 ## The one rule
 
