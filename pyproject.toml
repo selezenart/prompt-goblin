@@ -12,7 +12,7 @@ license = { text = "MIT" }
 dependencies = []
 
 [project.optional-dependencies]
-dev = ["pytest", "pexpect"]
+dev = ["pytest", "pexpect", "setuptools>=70.1"]
 
 [project.scripts]
 goblin = "prompt_goblin.cli:main"
