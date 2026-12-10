@@ -1,27 +1,32 @@
-# Review: build round 5, fix round 3 (`git diff af16deb..HEAD`, commit 552c97a)
+# Review: build round 7 (T15 record -> shared event log, CI tweak)
 
-Scope: `src/prompt_goblin/hooks/zsh.sh` (`__goblin_alrm_free`), `tests/test_hook_zsh_idle.py`, and the T10 note "Fix round 3".
-I ran `pytest tests/test_hook_zsh_idle.py tests/test_hook_zsh.py`: 37 passed. The coordinator reports the full suite at 471 passed, 1 skipped, 1 xfailed.
+Diff: `git diff main...build/round-7` (commits a997622, c5da415). References: design.md §2.1, §4.3, §7, §8, §9, §15 (Q1, Q1b, Q4, Q5); SOW rev. 2.2 §5.4, §5.5, §6, §7, §8, §9. Task note: 02_build/output/T15.md. Tests were not run (the tester runs in parallel).
 
 ## Verdict: APPROVED
 
-Counts: blocker 0, should-fix 0. 3 nits are carried over below; none blocks.
+No blockers and no should-fix findings. 8 nits, listed below. None of them blocks the merge.
 
-## Previous should-fix N1 (probe file in shared /tmp): fixed
-- **The race is closed.** The probe now lives in `${XDG_STATE_HOME:-$HOME/.local/state}/prompt-goblin`. That is the same directory Python's `state.state_dir()` uses, including the fallback when the variable is relative. Before the probe is opened, the directory must pass the glob qualifier `(N/f:0700:U)`. I verified it in zsh 5.9:
-  - a real 0700 directory owned by the user passes;
-  - a 0755 directory fails;
-  - a symlink to a 0700 directory fails, because qualifiers test the link itself;
-  - a 1700 directory fails.
+## What was checked and holds
 
-  Other users cannot create entries in a directory that passes this check. The file is opened with `sysopen -o excl,creat,nofollow -m 600`. A pre-existing name, whether a regular file, a symlink or a FIFO, makes the open fail with no fallback, so live sleep stays off, and the planted entry is not removed because it is not ours. The new test plants a symlink to a FIFO at the exact probe name and is red without `excl,nofollow`.
-- **zsh/system missing:** `zmodload … || return 1`, so live sleep stays off.
-- **Nothing printed:** every step that could fail sends stderr to `/dev/null`. The glob uses `N`. `exec {fd}>&-` produces no output.
-- **Cleanup:** after a successful open, both branches close the fd and then `rm` the file. The new test checks that no `.alrm-probe-*` file is left behind.
-- **Permissions:** the hook never runs chmod. It only creates the directory (`mkdir -m 700`) when the path does not exist and is not a symlink. An existing directory that is not 0700 or not the user's own is left as it is, and live sleep stays off.
-- **Cost:** the `$(umask)` fork is gone. What remains is one `command rm` per shell start, plus `mkdir` only the first time.
+- **Contract v1 lines** (`cli.py:140-166`): `command` {name, exit_code, duration_ms}, `norminette` {ok, errors:null}, `commit` {repo, branch, hash, message}, `mood` {mood}. `v`, `ts` with offset and `source` come from `events.make_line`. `name` is `w1[:64]`. It is null when the exit is 127 or `w1` is empty, which is how Q1b delivers unrecognised commands. `duration_ms` is clamped to >= 0. When `--exit` can't be parsed, nothing is logged.
+- **Signal exits** (Q5): `record` still writes the command event. `cmd_prompt` never reaches the mood append for 130/146/148 (`cli.py:55`).
+- **Display-only snort and live sleepy** (Q4): no mood event. `r.changed` compares persisted moods only (`mood.py` step). `--no-cmd` never enters the save branch.
+- **Config switches**: `events=false` returns before anything is written in record, prompt and pet/feed/sleep. `log_commit_messages=false` sets `message` to null. Both read the JSON cache, as design §8 says ("until M4").
+- **git**: runs only when `is_commit` is true (exit 0 plus `git commit` or an alias). It runs in `os.getcwd()` with an argv list (no shell), a 2 s timeout, stdin from DEVNULL and stdout/stderr captured (`gitinfo.py:17-34`).
+- **Never raises, never prints**: `cmd_record` catches everything, and `_Quiet` argparse swallows usage errors. `append_event` and `maybe_trim` swallow errors. `record` imports only events, gitinfo and state, and never calls `save_state`.
+- **Hot path**: `events` is imported lazily, only after `save_state` and only when `r.changed and events`. There is no trim on the prompt path, as design §9 requires. `tests/test_hotpath.py` is unchanged and already covers the mood-change case (design §2.1).
+- **pet/feed/sleep**: a mood event is written only when the persisted mood really changes, followed by `maybe_trim`. This matches SOW §6 ("only when it changes") and design §4.3. It is an owner-visible choice and is listed in the T15 open points. The always-emit reading from `force().changed=True` would contradict §6, so the implementation is the right default.
+- **Privacy**: events carry only the first word, the exit code and the duration. There are no arguments, no w2 and no full command line. The 127 test checks that both the typed word and the argument are absent. Commit messages are cut so each line stays <= 4095 bytes (`test_long_commit_message_cut_to_fit` uses multibyte text).
+- **Tests are isolated**: `conftest._isolated_home` points XDG_* and USELESS_FRIENDS_EVENTS at tmp. Git uses GIT_CEILING_DIRECTORIES, GIT_CONFIG_GLOBAL=/dev/null and NOSYSTEM. The pty tests use their own HOME and PATH. The repo-HEAD guard in conftest still applies.
+- **Tests can fail**: the stub `git` proves git does not run for non-commits; exit 130 from `ok` would otherwise give `sad`; snort with mood `ok` would catch display-driven events; the pet/feed/sleep second-run check would catch always-emit. The pty waits are polls and every one is asserted.
 
-## Carry-overs (nits, not blocking)
-1. `src/prompt_goblin/hooks/zsh.sh:92`: `command rm` forks once per zsh start. `zmodload zsh/files` with `zf_rm` would avoid the fork.
-2. `src/prompt_goblin/hooks/zsh.sh:87`: when `~/.local/state` is missing, `mkdir -p ${d:h}` creates it with the user's umask. Python's `ensure_private_dir` would create it as 0700. This is harmless, because `prompt-goblin/` itself is still 0700, but the two code paths create different permissions.
-3. Carried from the previous review, N4: `tests/test_cli_init_bash.py:11` and the e2e files resolve goblin via `Path(sys.executable).parent`. Correct for venvs and CI, but not for `pip install --user`. `sysconfig.get_path("scripts")` with a `shutil.which` fallback would cover that.
+## Findings (most severe first)
+
+1. **nit**: `.github/workflows/ci.yml:24,26`: `actions/checkout@v7` and `actions/setup-python@v7` could not be verified from here (no network). If either major tag does not exist, every matrix job fails at "Set up job" before any test runs. Suggestion: before merging, confirm both tags exist (`gh api repos/actions/checkout/git/ref/tags/v7`, same for setup-python) or check the first PR run. The Python 3.9 risk is unchanged by this diff: ubuntu-24.04 is pinned on purpose (the comment covers the 26.04 gap). On macos-latest (arm64), 3.9 resolves from the existing darwin arm64 builds. 3.9 has been EOL since 2025-10, so new builds will not appear, but existing ones keep resolving. The push filter `branches: [main]` is fine: `pull_request` has no branch filter, so stacked PRs (round 7 on round 6) still run.
+2. **nit**: `src/prompt_goblin/cli.py:67-70` and `:191-195`: the mood event is "only on a persisted change", but `state.save_state` swallows write errors (`state.py` save_state). With an unwritable state directory, the event is still appended while nothing is persisted. The previous mood then stays the default `ok`, so each failing command logs another `sad` event. Suggestion (T19/T20, state.py owner): have `save_state` return a bool and gate the append on it.
+3. **nit**: `src/prompt_goblin/cli.py:158-160`: `head_commit` runs in the background after the prompt has returned. A fast follow-up command (`git commit --amend`, `git checkout`, the next commit in AC6) can move HEAD first, so the event reports the wrong hash or message. This is inherent to the background design. Suggestion: add it to the README "Known gaps" (T18) so it is a documented limit.
+4. **nit**: `src/prompt_goblin/cli.py:144`: `record` reads only the JSON cache. Until T19 wires `config.refresh_cache()`, changing `events = false` or `log_commit_messages = false` in config.toml has no effect. This is planned (design §8, T15 open points), but it is a privacy switch. Suggestion: do not tag a release from main between round 7 and T19.
+5. **nit**: `tests/test_acceptance_events.py:241-259`: `test_events_false_and_message_null_switches` only covers `log_commit_messages=false`. `events=false` is never exercised end-to-end, although the T15 note lists "events/message switches" under the acceptance tests. The manual save and restore of `os.environ` (lines 248-254) is also redundant, because the autouse fixture already sets `XDG_STATE_HOME` to the same path. Suggestion: rename it to `test_message_null_switch`, or add an `events=false` session that asserts no log appears. Use `monkeypatch` instead of clearing `os.environ`.
+6. **nit**: `tests/test_record.py:93-96`: the `env` fixture calls `sys.path.insert(0, SRC)` on every test and never removes the entry, so `sys.path` grows by one entry per test. Suggestion: use `monkeypatch.syspath_prepend(SRC)`.
+7. **nit**: `tests/test_acceptance_events.py:23-24`: the module-level `assert REAL.exists()` turns a missing console script (for example a `pip --user` install) into a collection error for the whole module instead of a skip. This ties to the T20 carry-over about finding goblin through `sys.executable`. Suggestion: use `pytest.skip(..., allow_module_level=True)` locally, or keep the assert in CI only.
+8. **nit**: `tests/test_acceptance_events.py:196-204`: in AC6 each shell runs its commits one after another, and the two shells only overlap incidentally. Single short `O_APPEND` writes almost never interleave, so the test checks whole lines and counts but cannot really detect interleaving. Suggestion: keep it, but describe it in the docstring as a smoke test. The unit test `test_parallel_appenders` (T13) is the real proof.

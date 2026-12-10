@@ -1,2 +1,3 @@
 pass
-APPROVED: the /tmp probe race (N1) is fixed: the probe uses a private 0700 state dir (symlinked, foreign-owned or non-0700 dirs are refused) and sysopen excl,nofollow, with a FIFO-plant test. 0 blocker, 0 should-fix, 3 nit carry-overs (see review.md).
+
+Round 7 (T15 + CI): APPROVED. 0 blocker, 0 should-fix, 8 nits (see review.md). Before merging, verify that the actions/checkout@v7 and actions/setup-python@v7 tags resolve (nit 1).

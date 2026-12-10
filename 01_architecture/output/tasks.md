@@ -156,6 +156,7 @@ All acceptance commands assume that venv is active.
 - Acceptance: `python3 -c "import re,sys; t=open('README.md').read(); need=['pipx','WSL','starship','p10k','oh-my-zsh','Known gaps','contract v1','GOBLIN_PLACEMENT','GOBLIN_SEGMENT_PLAIN']; m=[n for n in need if n not in t]; sys.exit(str(m) if m else 0)"` exits 0, and the owner adds the GIF.
 
 ### T19 CLI: config refresh, `status`, `doctor` (M)
+- Carried over from round 7 review: until `record` calls `config.refresh_cache()`, `events = false` and `log_commit_messages = false` in config.toml have no effect. Wire it here and test both switches end to end. Don't release between round 7 and T19.
 - Goal: `record` calls `config.refresh_cache()`; `init` calls it too (to bake idle seconds); `status` prints the mood, the last 5 events (`events.read_recent`), the events/config/state paths; `doctor` prints `ok|warn|fail  <check>  <detail>` lines for: `GOBLIN_HOOK` and `GOBLIN_HOOK_SHELL`, folder/file writability and modes (0700/0600), `goblin prompt` p50/p95 over 20 runs in a temp state dir, the Python version, the shell; for bash, the bash-preexec version, TMOUT vs. the baked idle; Both commands exit 0.
 - Owns: `src/prompt_goblin/cli.py`, `tests/test_status_doctor.py`.
 - Tests: the output contains each check name; loose modes → warn; no hook env → fail line; status works with no files at all; the hot path is still clean.
@@ -163,6 +164,7 @@ All acceptance commands assume that venv is active.
 - Acceptance: `python3 -m pytest tests/test_status_doctor.py tests/test_hotpath.py tests/test_cli_prompt.py -q`, then `goblin doctor; goblin status`
 
 ### T20 Remaining acceptance tests: AC7, AC8 (S)
+- Carried over from round 7 review (nits, details in 03_review/output/review.md of round 7): a mood event can be logged although saving state failed; a background commit event can name the wrong commit if HEAD moves fast; four test-hygiene points.
 - Carried over from round 5 review (nits): zsh.sh probe cleanup uses an `rm` fork per zsh start (use `zf_rm` from zsh/files); a missing `~/.local/state` is created with the user's umask (create it 0700 like the prompt-goblin dir); end-to-end tests find goblin via `sys.executable`, which misses `pip --user` installs (also try the `sysconfig` scripts dir).
 - Carried over from round 3 review (low): in `tests/test_r3_zsh_real.py`, the `ps` test can't fail (no goblin process is alive during `sleep 3`): make it catch goblin while it runs (e.g. a slow wrapper) or remove it in favour of the argv-wrapper test; the decay test must check the mood stays non-ok for the full decay count before ok; remove the dead helpers and unused locals.
 - Goal: `test_acceptance_misc.py`: AC7: run a few prompts, delete state.json, config.cache.json and events.jsonl, run again → no stderr, all three recreated, log mode 0600; AC8: a pty shell runs `sleep 3 s3cr3t-arg`, and a background thread samples `ps -eo args` every 50 ms during and after it. No line containing `goblin` contains `s3cr3t`.
