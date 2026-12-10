@@ -194,6 +194,4 @@ def test_ac7_config_cache_deleted_init_ok_and_recreated(tmp_path):
     r = subprocess.run([str(REAL), "prompt", "--shell=zsh", "--no-cmd"], capture_output=True, text=True, env=env)
     assert r.returncode == 0 and r.stderr == ""
     caches = list((tmp_path / "s").rglob("config.cache.json"))
-    # recreated is T16's job (config refresh); until then it must at least not error
-    if not caches:
-        pytest.xfail("config.cache.json is not recreated yet (T16 config refresh)")
+    assert caches, "config.cache.json not recreated by init"

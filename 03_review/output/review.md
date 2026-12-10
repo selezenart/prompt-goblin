@@ -1,32 +1,35 @@
-# Review: build round 7 (T15 record -> shared event log, CI tweak)
+# Review: build round 8, fix round 2 (T19)
 
-Diff: `git diff main...build/round-7` (commits a997622, c5da415). References: design.md §2.1, §4.3, §7, §8, §9, §15 (Q1, Q1b, Q4, Q5); SOW rev. 2.2 §5.4, §5.5, §6, §7, §8, §9. Task note: 02_build/output/T15.md. Tests were not run (the tester runs in parallel).
+Diff: `git diff 797304b..HEAD` (commit 5dd74d0). Notes: 02_build/output/T19.md "Fix round 2". Earlier open items: low 1 (re-source misreports), nit 2 (unused test names), nit 3 (probe read failure labelled `user-alrm-trap`).
+
+I ran `.venv/bin/python -m pytest tests/test_hook_zsh_idle.py tests/test_status_doctor.py -q`: 38 passed. The real `~/.local/state/prompt-goblin` and `~/.config/prompt-goblin` still do not exist afterwards, and `git status` is clean. I also checked one zsh behaviour by hand (zsh -f): `trap '…' ALRM` removes an existing `TRAPALRM` function.
 
 ## Verdict: APPROVED
 
-No blockers and no should-fix findings. 8 nits, listed below. None of them blocks the merge.
+0 blockers, 0 should-fix, 2 nits.
 
-## What was checked and holds
+## Earlier items: status
 
-- **Contract v1 lines** (`cli.py:140-166`): `command` {name, exit_code, duration_ms}, `norminette` {ok, errors:null}, `commit` {repo, branch, hash, message}, `mood` {mood}. `v`, `ts` with offset and `source` come from `events.make_line`. `name` is `w1[:64]`. It is null when the exit is 127 or `w1` is empty, which is how Q1b delivers unrecognised commands. `duration_ms` is clamped to >= 0. When `--exit` can't be parsed, nothing is logged.
-- **Signal exits** (Q5): `record` still writes the command event. `cmd_prompt` never reaches the mood append for 130/146/148 (`cli.py:55`).
-- **Display-only snort and live sleepy** (Q4): no mood event. `r.changed` compares persisted moods only (`mood.py` step). `--no-cmd` never enters the save branch.
-- **Config switches**: `events=false` returns before anything is written in record, prompt and pet/feed/sleep. `log_commit_messages=false` sets `message` to null. Both read the JSON cache, as design §8 says ("until M4").
-- **git**: runs only when `is_commit` is true (exit 0 plus `git commit` or an alias). It runs in `os.getcwd()` with an argv list (no shell), a 2 s timeout, stdin from DEVNULL and stdout/stderr captured (`gitinfo.py:17-34`).
-- **Never raises, never prints**: `cmd_record` catches everything, and `_Quiet` argparse swallows usage errors. `append_event` and `maybe_trim` swallow errors. `record` imports only events, gitinfo and state, and never calls `save_state`.
-- **Hot path**: `events` is imported lazily, only after `save_state` and only when `r.changed and events`. There is no trim on the prompt path, as design §9 requires. `tests/test_hotpath.py` is unchanged and already covers the mood-change case (design §2.1).
-- **pet/feed/sleep**: a mood event is written only when the persisted mood really changes, followed by `maybe_trim`. This matches SOW §6 ("only when it changes") and design §4.3. It is an owner-visible choice and is listed in the T15 open points. The always-emit reading from `force().changed=True` would contradict §6, so the implementation is the right default.
-- **Privacy**: events carry only the first word, the exit code and the duration. There are no arguments, no w2 and no full command line. The 127 test checks that both the typed word and the argument are absent. Commit messages are cut so each line stays <= 4095 bytes (`test_long_commit_message_cut_to_fit` uses multibyte text).
-- **Tests are isolated**: `conftest._isolated_home` points XDG_* and USELESS_FRIENDS_EVENTS at tmp. Git uses GIT_CEILING_DIRECTORIES, GIT_CONFIG_GLOBAL=/dev/null and NOSYSTEM. The pty tests use their own HOME and PATH. The repo-HEAD guard in conftest still applies.
-- **Tests can fail**: the stub `git` proves git does not run for non-commits; exit 130 from `ok` would otherwise give `sad`; snort with mood `ok` would catch display-driven events; the pet/feed/sleep second-run check would catch always-emit. The pty waits are polls and every one is asserted.
+| Item | Status |
+|---|---|
+| low 1: re-source gives `off:user-tmout` | **Fixed.** `zsh.sh:108-114`: if the marker `__goblin_tmout_ours` is set, TMOUT is set and equals it, and `TRAPALRM` exists and its body contains `__goblin_asleep`, the hook drops both and decides again. The first load sets the marker only when it installs live sleep (`zsh.sh:124`), and every load clears it first. Re-source tests (hook level and doctor in pty) pass; the note says they went red with the drop line neutralised. Re-sourcing also picks up a changed idle value. |
+| nit 2: unused `_NEED`/`pexpect`/`time` | **Fixed.** |
+| nit 3: probe read failure mislabelled | **Fixed.** A failed read now gives `off:probe-failed`, which is mapped in `_LIVE_OFF` (`cli.py:401`) and tested. |
 
-## Findings (most severe first)
+## Checks asked for
 
-1. **nit**: `.github/workflows/ci.yml:24,26`: `actions/checkout@v7` and `actions/setup-python@v7` could not be verified from here (no network). If either major tag does not exist, every matrix job fails at "Set up job" before any test runs. Suggestion: before merging, confirm both tags exist (`gh api repos/actions/checkout/git/ref/tags/v7`, same for setup-python) or check the first PR run. The Python 3.9 risk is unchanged by this diff: ubuntu-24.04 is pinned on purpose (the comment covers the 26.04 gap). On macos-latest (arm64), 3.9 resolves from the existing darwin arm64 builds. 3.9 has been EOL since 2025-10, so new builds will not appear, but existing ones keep resolving. The push filter `branches: [main]` is fine: `pull_request` has no branch filter, so stacked PRs (round 7 on round 6) still run.
-2. **nit**: `src/prompt_goblin/cli.py:67-70` and `:191-195`: the mood event is "only on a persisted change", but `state.save_state` swallows write errors (`state.py` save_state). With an unwritable state directory, the event is still appended while nothing is persisted. The previous mood then stays the default `ok`, so each failing command logs another `sad` event. Suggestion (T19/T20, state.py owner): have `save_state` return a bool and gate the append on it.
-3. **nit**: `src/prompt_goblin/cli.py:158-160`: `head_commit` runs in the background after the prompt has returned. A fast follow-up command (`git commit --amend`, `git checkout`, the next commit in AC6) can move HEAD first, so the event reports the wrong hash or message. This is inherent to the background design. Suggestion: add it to the README "Known gaps" (T18) so it is a documented limit.
-4. **nit**: `src/prompt_goblin/cli.py:144`: `record` reads only the JSON cache. Until T19 wires `config.refresh_cache()`, changing `events = false` or `log_commit_messages = false` in config.toml has no effect. This is planned (design §8, T15 open points), but it is a privacy switch. Suggestion: do not tag a release from main between round 7 and T19.
-5. **nit**: `tests/test_acceptance_events.py:241-259`: `test_events_false_and_message_null_switches` only covers `log_commit_messages=false`. `events=false` is never exercised end-to-end, although the T15 note lists "events/message switches" under the acceptance tests. The manual save and restore of `os.environ` (lines 248-254) is also redundant, because the autouse fixture already sets `XDG_STATE_HOME` to the same path. Suggestion: rename it to `test_message_null_switch`, or add an `events=false` session that asserts no log appears. Use `monkeypatch` instead of clearing `os.environ`.
-6. **nit**: `tests/test_record.py:93-96`: the `env` fixture calls `sys.path.insert(0, SRC)` on every test and never removes the entry, so `sys.path` grows by one entry per test. Suggestion: use `monkeypatch.syspath_prepend(SRC)`.
-7. **nit**: `tests/test_acceptance_events.py:23-24`: the module-level `assert REAL.exists()` turns a missing console script (for example a `pip --user` install) into a collection error for the whole module instead of a skip. This ties to the T20 carry-over about finding goblin through `sys.executable`. Suggestion: use `pytest.skip(..., allow_module_level=True)` locally, or keep the assert in CI only.
-8. **nit**: `tests/test_acceptance_events.py:196-204`: in AC6 each shell runs its commits one after another, and the two shells only overlap incidentally. Single short `O_APPEND` writes almost never interleave, so the test checks whole lines and counts but cannot really detect interleaving. Suggestion: keep it, but describe it in the docstring as a smoke test. The unit test `test_parallel_appenders` (T13) is the real proof.
+- **User settings set before the first load still give the right off reason.** In that case the first load never sets the marker, so the drop branch cannot run, and the elif chain gives user-tmout, user-trapalrm or user-alrm-trap as before.
+- **User settings set between loads:**
+  - A different TMOUT fails the value match, so the result is `off:user-tmout` (tested).
+  - A user `TRAPALRM` fails the body match, so the result is off (tested).
+  - A user `trap '…' ALRM` removes our `TRAPALRM`, so the function check fails and the result is off (reason, see nit 2).
+- **Can a user ever be treated as "ours"?** Only when TMOUT is set between loads to exactly our baked value *and* our `TRAPALRM` is still in place (nit 1).
+- **NOUNSET safety:** `${__goblin_tmout_ours:-}` and `${+…}` come before any plain expansion, so the code is safe under `setopt nounset`.
+- **Nothing printed:** `unfunction` writes to `2>/dev/null` and `unset` is silent.
+- **Nothing else changed in the hook:** the only hook changes are the probe branch, the drop block, the marker reset and the marker line. `emulate -L zsh`, precmd/preexec, `$?` handling and Q1b are untouched, and all of it runs at init only.
+- **Marker leaks nothing:** it holds only the number of seconds and is not exported.
+
+## Open findings
+
+1. **nit**: `src/prompt_goblin/hooks/zsh.sh:108-109`. Suppose a user sets `TMOUT` between two loads to exactly our baked value, for example `TMOUT=600` with idle 600, while our `TRAPALRM` is still installed. The reload then treats it as ours and exports `on`. The user's TMOUT was already being swallowed by our trap since the first load (the R4 case), so doctor shows `ok` where a warn would be more accurate. This is narrow and harmless: the value is the same and nothing breaks. Fix, if wanted: also remember `${(t)TMOUT}` or compare `$functions[TRAPALRM]` with the exact body we defined. Otherwise document it.
+2. **nit**: `src/prompt_goblin/hooks/zsh.sh:115-116`. If the user adds `trap '…' ALRM` between loads, zsh removes our `TRAPALRM` but our TMOUT stays. The reload then reports `off:user-tmout` ("your own TMOUT is set"), but the user's change was the ALRM trap and the TMOUT is ours. Live sleep is correctly off; only the stated reason and advice are off. Fix: in the drop block, drop ours when TMOUT matches the marker even if `TRAPALRM` is gone, then let `__goblin_alrm_free` report `user-alrm-trap`.

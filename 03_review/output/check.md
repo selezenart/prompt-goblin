@@ -1,3 +1,3 @@
 pass
 
-Round 7 (T15 + CI): APPROVED. 0 blocker, 0 should-fix, 8 nits (see review.md). Before merging, verify that the actions/checkout@v7 and actions/setup-python@v7 tags resolve (nit 1).
+Round 8 fix round 2 (T19): APPROVED. 0 blocker, 0 should-fix, 2 nits (rare re-source edge cases in zsh.sh: equal-value user TMOUT counted as ours; trap ALRM between loads reported as user-tmout). See review.md.

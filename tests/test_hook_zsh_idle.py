@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from shellpty import MARK, Session
+from shellpty import HOOKS, MARK, Session
 
 pytestmark = pytest.mark.skipif(shutil.which("zsh") is None, reason="zsh not installed")
 
@@ -106,6 +106,28 @@ def test_user_tmout_set_before_hook_means_no_trap(tmp_path):
         assert s.run("print -r -- T=$TMOUT F=${+functions[TRAPALRM]}").count("T=3600 F=0") >= 1
         time.sleep(IDLE + 1.5)
         assert idle_calls(s) == []
+
+
+RELOAD = 'source "%s"\n' % (HOOKS / "zsh.sh")
+
+
+def test_resourcing_hook_keeps_live_sleep_on(tmp_path):
+    """`source ~/.zshrc`: our own TMOUT/TRAPALRM from the first load are not the user's."""
+    with Session(tmp_path, idle_s=IDLE, rc_extra=SWAP + RELOAD) as s:
+        out = s.run("print -r -- LS=$GOBLIN_LIVE_SLEEP T=$TMOUT F=${+functions[TRAPALRM]}")
+        assert "LS=on T=%d F=1" % IDLE in out
+        assert wait_for(lambda: bool(idle_calls(s)), s=s)
+
+
+def test_user_tmout_between_loads_means_off(tmp_path):
+    with Session(tmp_path, idle_s=IDLE, rc_extra="TMOUT=3600\n" + RELOAD) as s:
+        out = s.run("print -r -- LS=$GOBLIN_LIVE_SLEEP T=$TMOUT")
+        assert "LS=off:user-tmout T=3600" in out
+
+
+def test_user_trapalrm_replacing_ours_between_loads_means_off(tmp_path):
+    with Session(tmp_path, idle_s=IDLE, rc_extra="TRAPALRM() { :; }\n" + RELOAD) as s:
+        assert "LS=off:" in s.run("print -r -- LS=$GOBLIN_LIVE_SLEEP")
 
 
 def _user_handler_case(tmp_path, rc_tpl):
