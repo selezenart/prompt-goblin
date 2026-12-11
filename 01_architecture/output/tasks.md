@@ -287,6 +287,11 @@ to commit-garden.
 - Depends on: T24f.
 - Acceptance: `python3 -I _tools/links.py` passes with no broken links; demo-check.md records pass/fail for look, keyboard, mobile and reduced motion.
 
+### T26 Pixel goblin in the real terminal (M, later, design first)
+- Owner decision D2 (2026-12-11): after T22/T24, the real terminal also gets a small pixel goblin, e.g. in `goblin status`, drawn with half-block characters (`▀▄█`) and 24-bit/256 colours from the T24 sprites (`00_brief/design-goblin.md`).
+- Never in the prompt segment or on the 50 ms hot path; falls back to the text face when the terminal has no colour or is too narrow.
+- Depends on: T24 sprites done. Design by the architect when it starts.
+
 ---
 
 ## Parallel groups (rounds)

@@ -325,3 +325,10 @@ Open questions for the owner (real decisions only):
 2. **D2** T24 Q4: keep the real terminal text-only (recommended; a half-block pixel goblin in
    `goblin status` is out of scope), or add it later as a new task?
 3. **D3** Demo repo name `prompt-goblin-demo`, created by you, or by Claude with your OK?
+
+## F. Owner decisions (2026-12-11)
+
+- **Design approved**, with the task split into rounds 11-14. Building starts after PR #9 is merged.
+- **D1 approved:** the §6 `garden` row change (A.1) becomes SOW rev. 2.3; it is copied into the commit-garden and campfire SOWs together with T25.
+- **D2: add a pixel goblin to the real terminal later**, as a new task (T26) after T22/T24. T24 stays web-only.
+- **D3: Claude creates the demo repo** `selezenart/prompt-goblin-demo` (private) and the folder `~/Documents/prompt-goblin-demo` when T24 starts.
