@@ -209,7 +209,15 @@ All acceptance commands assume that venv is active.
   2. Animation in a prompt: a few frames via zsh `zle reset-prompt` on a timer (zsh only; bash shows the last frame), or a single "glance" face for one prompt? Must keep the hot-path and 50 ms budget, and must not fight live sleep's `TMOUT`/`TRAPALRM`.
   3. Triggers and emotions: which garden events (grow, new stage, wilt, health drop) map to which faces; how long the reaction lasts; does it override sad/panic (Q3 precedence)?
   4. Who writes `garden` events and how often (commit-garden on stage/health change only), and the contract bump: new event name under `v:1` is allowed by §6 (readers skip unknown events).
-- Owns (tentative): `src/prompt_goblin/faces.py`, `mood.py`, `hooks/zsh.sh`, new tests; commit-garden side is a separate task in that repo.
+- Owner answers (2026-12-11):
+  - Animation: **one glance face** for a single prompt after a garden event (same in zsh and bash, nothing extra on the hot path). No timer frames.
+  - Direction: **"find a way"**: the goblin should look toward where the widget really is, not a fixed side. The owner will make any change commit-garden needs.
+- Direction design (architect to confirm or replace):
+  - commit-garden includes its widget's on-screen centre in the `garden` event, e.g. `data: {stage, health, x, y, screen}` (screen coordinates in points, plus a display id). This is the commit-garden change the owner offered; write it up as a short request for that repo.
+  - The goblin needs its own terminal window's position. Candidates, all off the hot path (only when a `garden` event arrives, result cached per shell): the xterm window-position query `CSI 13 t` (answered by xterm, iTerm2, kitty, WezTerm; not by every terminal), `osascript` for Terminal.app/iTerm2 on macOS, `xdotool getactivewindow getwindowgeometry` on X11. Not available on Wayland or WSL → fall back.
+  - Compare the two centres → look left, right, up or down; when the position is unknown, fall back to a `plant_side` setting (default right). `goblin doctor` reports which method is used.
+  - The glance faces are new entries in `faces.py` (e.g. right `( o .o)`, left `(o. o )`), plus the emotion from the event (grow → happy, wilt → sad).
+- Owns (tentative): `src/prompt_goblin/faces.py`, `mood.py`, `hooks/zsh.sh`, `hooks/bash.sh`, `config.py` (`plant_side`), new tests; the commit-garden side (`x`, `y`, `screen` in `garden` events) is a separate task in that repo.
 - Depends on: round 9 merged; SOW §6 synced into the commit-garden SOW; owner answers to the open questions.
 - Acceptance: defined by the architect with the design.
 
@@ -222,11 +230,11 @@ All acceptance commands assume that venv is active.
 - Goal: an interactive browser demo of the goblin in that look: a fake shell (`help`, `pet`, `feed`, `sleep`, a failing command, a commit) where the prompt face and the pixel goblin change with the same mood rules as the CLI (SOW §4 faces table; one sprite per mood: ok, happy, love, sad, panic, sleepy, snort).
 - Uses: the itch.io page the owner may publish, and the README GIF (`docs/goblin.gif`, T18) can be recorded from it. The pixel goblin is also the base for T22 (it can turn toward the plant).
 - Open questions for the architect / owner:
-  1. Where it lives: `web/` in this repo (static HTML/CSS/JS, no build step, no network) or a separate itch.io repo?
-  2. Mood rules in JS: port `mood.py` by hand (risk of drift) or generate a small data file from `faces.py`/`mood.py` with a script in `_tools/`, plus a test that both agree?
+  1. Answered 2026-12-11: a **separate itch.io repo** (static HTML/CSS/JS, no build step, no network).
+  2. Answered 2026-12-11: **generate the mood rules from Python**: a script in this repo's `_tools/` exports faces and mood rules from `faces.py`/`mood.py` to a small JSON file that the demo repo copies in; a test here checks the export matches the Python code.
   3. Sprites: the design already defines them as 16x16 SVG rects per mood (`design-goblin.md`); keep SVG, add the missing `snort` sprite in the same style.
   4. Should the real terminal ever show the pixel goblin (e.g. `goblin status` with half-block characters), or stay text-only?
-- Owns (tentative): new `web/` folder, `_tools/` export script, its tests. No change to the CLI hot path.
+- Owns (tentative): in this repo only `_tools/export_moods.py` and its test; the demo itself lives in the new itch.io repo (to be created by the owner, or by Claude with the owner's OK). No change to the CLI hot path.
 - Depends on: round 9 merged; owner answers. parallel: yes (independent of T23).
 - Acceptance: defined with the design; at least a side-by-side check against `00_brief/design-reference.png`, keyboard-only use, and the mood sequence from AC1/AC2 reproduced in the demo.
 
