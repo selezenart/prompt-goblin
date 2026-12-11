@@ -85,7 +85,16 @@ __goblin_alrm_free() {
   local d=${XDG_STATE_HOME:-$HOME/.local/state}
   [[ $d == /* ]] || d=$HOME/.local/state
   d=$d/prompt-goblin
-  if [[ ! -e $d && ! -L $d ]]; then command mkdir -p -- ${d:h} 2>/dev/null; command mkdir -m 700 -- $d 2>/dev/null; fi
+  # zf_* builtins avoid a fork each; plain mkdir/rm stay as the fallback if the module is missing.
+  zmodload -F zsh/files b:zf_mkdir b:zf_rm 2>/dev/null
+  if [[ ! -e $d && ! -L $d ]]; then
+    # Create only the missing folders, each 0700 (never the user's umask, never chmod an existing one).
+    local -a miss; local p=${d:h}
+    while [[ $p != / && ! -e $p && ! -L $p ]]; do miss=($p $miss); p=${p:h}; done
+    for p in $miss $d; do
+      if (( $+builtins[zf_mkdir] )); then zf_mkdir -m 700 -- $p 2>/dev/null; else command mkdir -m 700 -- $p 2>/dev/null; fi
+    done
+  fi
   local -a ok; ok=($d(N/f:0700:U))                       # a real dir (not a symlink), ours, mode 0700
   (( $#ok )) || { __goblin_why=state-dir; return 1; }
   local tf=$d/.alrm-probe-$$-$RANDOM fd listing rc=1
@@ -101,15 +110,18 @@ __goblin_alrm_free() {
     exec {fd}>&-
     __goblin_why=user-alrm-trap
   fi
-  command rm -f -- $tf 2>/dev/null
+  if (( $+builtins[zf_rm] )); then zf_rm -f -- $tf 2>/dev/null; else command rm -f -- $tf 2>/dev/null; fi
   return $rc
 }
 __goblin_why=
-# Re-load (`source ~/.zshrc`): a TMOUT/TRAPALRM that are still exactly the ones we installed
-# (marker + same value + our function body) are ours, not the user's: drop them, then decide anew.
-if [[ -n ${__goblin_tmout_ours:-} ]] && (( ${+TMOUT} )) && [[ $TMOUT == $__goblin_tmout_ours ]] \
-   && (( ${+functions[TRAPALRM]} )) && [[ ${functions[TRAPALRM]} == *__goblin_asleep* ]]; then
-  unset TMOUT; unfunction TRAPALRM 2>/dev/null
+# Re-load (`source ~/.zshrc`): when we installed live sleep before (marker set), decide about
+# each piece on its own, then decide anew. Our TRAPALRM (its body names __goblin_asleep) always
+# goes, so it never swallows a TMOUT the user set in between. TMOUT goes only while it still
+# equals the marker; a different value is the user's. A `trap ... ALRM` the user added already
+# replaced our TRAPALRM, and the probe below then reports off:user-alrm-trap.
+if [[ -n ${__goblin_tmout_ours:-} ]]; then
+  if (( ${+TMOUT} )) && [[ $TMOUT == $__goblin_tmout_ours ]]; then unset TMOUT; fi
+  if (( ${+functions[TRAPALRM]} )) && [[ ${functions[TRAPALRM]} == *__goblin_asleep* ]]; then unfunction TRAPALRM 2>/dev/null; fi
 fi
 __goblin_tmout_ours=
 if [[ ${__GOBLIN_IDLE_S:-} != <1-> ]]; then __goblin_why=no-idle

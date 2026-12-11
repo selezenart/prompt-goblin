@@ -9,28 +9,24 @@ import os
 import shutil
 import stat
 import subprocess
-import sys
 import time
 from pathlib import Path
 
 import pexpect
 import pytest
 
+from goblin_bin import GOBLIN, bash_bins
 from shellpty import Session
 from test_record import validate_line
 
 ROOT = Path(__file__).resolve().parent.parent
-REAL = Path(sys.executable).parent / "goblin"
-assert REAL.exists(), "goblin console script missing next to %s: run `pip install -e .`" % sys.executable
+REAL = GOBLIN
 
 PANIC, LOVE, SAD = "(O _ O)!", "(^ 3 ^)~", "(; _ ;)"
 needs_git = pytest.mark.skipif(shutil.which("git") is None, reason="git not installed")
 needs_zsh = pytest.mark.skipif(shutil.which("zsh") is None, reason="zsh not installed")
 
-_path_bash = shutil.which("bash")
-_bash_bins = [None]
-if _path_bash and Path("/bin/bash").exists() and os.path.realpath("/bin/bash") != os.path.realpath(_path_bash):
-    _bash_bins.append("/bin/bash")
+_bash_bins = bash_bins()
 BASHES = pytest.mark.parametrize("bashbin", _bash_bins, ids=lambda b: b or "path-bash")
 
 
@@ -72,8 +68,6 @@ def mk(tmp, shell, monkeypatch, bashbin=None, tag="", cwd=None, rc_before="", en
     env.update(env_extra or {})
     if bashbin:
         monkeypatch.setenv("GOBLIN_TEST_BASH", bashbin)
-    else:
-        monkeypatch.delenv("GOBLIN_TEST_BASH", raising=False)
     sub = tmp / ("sh" + tag)
     sub.mkdir(exist_ok=True)
     # Session keeps its own files under `sub`, but shares the tmp-level HOME/XDG/event log via env.
@@ -177,6 +171,8 @@ def test_ac4_commit_love_event_and_unknown_command_null(tmp_path, monkeypatch, s
 @needs_git
 @SHELLS
 def test_ac6_two_shells_commit_at_once(tmp_path, monkeypatch, shell, bashbin):
+    """Smoke test: the shells overlap only incidentally and short O_APPEND writes rarely interleave, so this
+    checks whole lines and counts. The real proof is the unit test test_events.py::test_parallel_appenders."""
     prepare(tmp_path)
     go = tmp_path / "go"
     n = 4
@@ -238,22 +234,40 @@ def test_ac7_deleted_log_is_recreated_0600(tmp_path, monkeypatch, shell, bashbin
 
 
 # ---------------------------------------------------------------- privacy switches
+def write_config(tmp_path, monkeypatch, **kw):
+    from prompt_goblin import state
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    state.write_config_cache(dict(state.DEFAULT_CONFIG, **kw))
+
+
 @needs_git
 @SHELLS
-def test_events_false_and_message_null_switches(tmp_path, monkeypatch, shell, bashbin):
+def test_message_null_switch(tmp_path, monkeypatch, shell, bashbin):
     prepare(tmp_path)
     repo = tmp_path / "r"
     make_repo(repo)
-    from prompt_goblin import state
-    old = dict(os.environ)
-    os.environ["XDG_STATE_HOME"] = str(tmp_path / "state")
-    try:
-        state.write_config_cache(dict(state.DEFAULT_CONFIG, log_commit_messages=False))
-    finally:
-        os.environ.clear()
-        os.environ.update(old)
+    write_config(tmp_path, monkeypatch, log_commit_messages=False)
     with mk(tmp_path, shell, monkeypatch, bashbin, cwd=repo) as s:
         R(s, "git commit -q --allow-empty -m top-secret-subject")
         assert wait_until(lambda: find(tmp_path, "commit"), 15, s)
         assert find(tmp_path, "commit")[0]["data"]["message"] is None
         assert "top-secret-subject" not in (tmp_path / "events.jsonl").read_text()
+
+
+@needs_git
+@SHELLS
+def test_events_false_writes_no_log(tmp_path, monkeypatch, shell, bashbin):
+    """events=false: commands, a failure, norminette and a commit still change the face, but no log appears."""
+    prepare(tmp_path)
+    repo = tmp_path / "r"
+    make_repo(repo)
+    write_config(tmp_path, monkeypatch, events=False)
+    with mk(tmp_path, shell, monkeypatch, bashbin, cwd=repo) as s:
+        R(s, "false")
+        assert wait_until(lambda: (last_plain(s) or '').endswith(SAD), 10, s)   # the session works
+        R(s, "norminette")
+        R(s, "git commit -q --allow-empty -m x")
+        assert wait_until(lambda: (last_plain(s) or '').endswith(LOVE), 10, s), s.probe.read_text()
+        time.sleep(1.0)                                  # background `record` calls would be done by now
+        log = tmp_path / "events.jsonl"
+        assert not log.exists() or log.read_text() == "", log.read_text()

@@ -3,12 +3,11 @@ from __future__ import annotations
 
 import re
 import shutil
-import sys
 import time
-from pathlib import Path
 
 import pytest
 
+from goblin_bin import GOBLIN
 from shellpty import HOOKS, MARK, Session
 
 pytestmark = pytest.mark.skipif(shutil.which("zsh") is None, reason="zsh not installed")
@@ -203,7 +202,7 @@ def test_trap_never_prints_and_returns_zero(tmp_path):
         s.wait_prompt()
 
 
-REAL = Path(sys.executable).parent / "goblin"
+REAL = GOBLIN
 
 
 @pytest.mark.parametrize("minutes,later", [("0.05", None), ("0.05", "0.104")])

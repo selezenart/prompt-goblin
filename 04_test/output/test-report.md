@@ -1,23 +1,23 @@
-# Test report, round 8 (T19)
+# Test report - round 9 (T20), commit c7864b7, branch build/round-9
 
-Verdict: PASS
+Verdict: PASS. No gap found; no new tests added; src/ untouched; nothing committed.
 
-- T19 acceptance (test_status_doctor, test_hotpath, test_cli_prompt, test_record): 77 passed.
-- Full suite: 547 passed, 1 skipped (423 s).
-- New: tests/test_r8_e2e.py, 17 tests (zsh + bash, real CLI, temp HOME/ZDOTDIR/XDG/cwd, GIT_CEILING_DIRECTORIES, TMOUT=3600 in zsh). 5 runs in a row: 17 passed each.
-- Real home untouched (~/.local/state/prompt-goblin, ~/.local/share/useless-friends, ~/.config/prompt-goblin absent; an autouse fixture also checks).
+## Commands
+| Command | Result |
+|---|---|
+| `.venv/bin/python -m pytest tests/test_acceptance_misc.py tests/test_r9_zsh.py tests/test_r9_core.py -q` | 11 passed, 0 failed (18 s) |
+| `GOBLIN_TEST_BASH=/bin/bash .venv/bin/python -m pytest tests/test_acceptance_misc.py tests/test_r9_zsh.py tests/test_r9_core.py tests/test_acceptance_hooks.py -q` | 29 passed, 0 failed (87 s) |
 
-| Criterion | Test | Result |
+## Criteria
+| Criterion | Evidence | Result |
 |---|---|---|
-| `events = false` then true, edited while the shell is open | test_events_false_then_true_while_shell_open [zsh,bash] | pass |
-| `log_commit_messages = false` end to end (message null, secret not in log) | test_log_commit_messages_false_e2e [zsh,bash] | pass |
-| `idle_minutes` change followed (cache, doctor baked idle, `init` first line) | test_idle_minutes_change_followed_in_cache_and_doctor [zsh,bash] | pass |
-| doctor in hook: hook/hook-shell ok, shell right, bash-preexec only on bash, exit 0 | test_doctor_inside_hook [zsh,bash] | pass |
-| doctor outside hook: fail lines, exit 0, empty stderr | test_doctor_outside_hook_fails_line_exit_0 [zsh,bash] | pass |
-| loose modes 0755 dir / 0644 log: warn, doctor changes nothing | test_doctor_warns_on_loose_modes_and_changes_nothing [zsh,bash] | pass |
-| doctor timing never touches the session state/config/log | test_doctor_timing_does_not_touch_session_state [zsh,bash] | pass |
-| status after commands: mood, counters, recent events, paths, exit 0 | test_status_after_commands [zsh,bash] | pass |
-| status with no files: exit 0, writes nothing | test_status_with_no_files_exits_0 | pass |
+| AC7 delete state.json/config.cache.json/events.jsonl, rerun: no stderr, recreated, log 0600 | test_acceptance_misc; by hand (tmp HOME/XDG): state.json and events.jsonl recreated, both 0600, stderr empty. config.cache.json is not written by `goblin prompt` (only by config commands), so it was not present to recreate | pass |
+| AC8 `sleep 3 s3cr3t-arg` never visible in goblin process args | test_acceptance_misc (pty + ps sampler) | pass |
+| Carry-over: user `trap ... ALRM` between zsh loads -> off:user-alrm-trap | test_r9_zsh; by hand: `GOBLIN_LIVE_SLEEP=off:user-alrm-trap`, `goblin doctor` warns "you have your own `trap ... ALRM`"; without the trap `on` | pass |
+| Carry-over: TMOUT equal to ours counts as ours (documented known limit) | test_r9_zsh | pass |
+| Carry-over: probe cleanup without rm fork; state parents 0700 | test_r9_zsh | pass |
+| Carry-over: no mood event when state save fails | test_r9_core; by hand: state dir chmod 500, 3 prompts: events 1 -> 1, stderr empty | pass |
+| Carry-over: GOBLIN_TEST_BASH respected | bash run above, 29 passed | pass |
 
-Observation (not a defect): the shell's own background `record` after `goblin doctor` re-tightens a 0644 log to 0600 (events.append_event fchmod). So the loose-mode "changes nothing" check for the log runs doctor outside a shell writer; in-shell it only checks the warn lines and that the state dir stays 0755.
-Manual: none for this round.
+Manual by-hand runs used a scratchpad HOME/XDG only; real home untouched.
+Note: doctor prints a message (not the literal token `off:user-alrm-trap`); the token is in `$GOBLIN_LIVE_SLEEP`.

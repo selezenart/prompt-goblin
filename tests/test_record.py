@@ -92,7 +92,7 @@ class Env:
 
 @pytest.fixture
 def env(tmp_path, monkeypatch):
-    sys.path.insert(0, SRC)
+    monkeypatch.syspath_prepend(SRC)
     return Env(tmp_path, monkeypatch)
 
 
