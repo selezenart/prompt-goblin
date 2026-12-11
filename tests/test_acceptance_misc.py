@@ -5,7 +5,7 @@ stderr, all three files are back, and the event log is mode 0600.
 
 AC8: an interactive pty shell runs `sh -c 'sleep 3; :' s3cr3t-arg` (plain `sleep 3 s3cr3t-arg` is
 an error on macOS, so the word is sh's $0; same ps visibility) while a thread samples
-`ps -eo args` every 50 ms
+`ps -ww -eo args` (unlimited width; Linux cuts piped ps output at 80 columns) every 50 ms
 (during and after). No line that mentions goblin may contain the secret word. Without a live goblin
 process this test could not fail ("no goblin process is alive during sleep 3"), so goblin is put on
 PATH as a slow wrapper (`sh` script that sleeps 0.6 s, then execs the real CLI). Its ps line is
@@ -103,7 +103,7 @@ class PsSampler(threading.Thread):
 
     def run(self):
         while not self.stop.is_set():
-            out = subprocess.run(["ps", "-eo", "args"], capture_output=True, text=True).stdout
+            out = subprocess.run(["ps", "-ww", "-eo", "args"], capture_output=True, text=True).stdout
             self.lines.update(out.splitlines())
             self.stop.wait(0.05)
 
