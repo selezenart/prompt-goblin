@@ -4,13 +4,13 @@ A tiny goblin that lives in your shell prompt. It reacts to what you do in the t
 
 Part of the "useless friends" set (prompt-goblin, commit-garden, campfire). Each is a separate repo and works on its own. prompt-goblin is the one that **writes** events; commit-garden can **read** them.
 
-> **Rev. 2 (2026-12-09)** fixes from the review: a single `$?` capture, mood computed in the prompt call (no one-prompt lag), no full command line in argv, a workable idle model, `errors` always null in v1, hash format fixed, lock-protected log trim, rotation detection for readers, file permissions, segment placement, empty-Enter handling, mood precedence, compiled config cache, bash-preexec, pty-based hook tests, early timing check. **Section 6 changed: copy it into the commit-garden and campfire SOWs too.**
->
 > **Rev. 2.3 (2026-12-11)** owner decision D1 on design v1.1: the `garden` row in §6 gets `change`, `x`, `y` and `screen` so the goblin can glance toward the plant widget (T22). Still `v:1`: readers skip unknown fields. **§6 changed: copy it into the commit-garden and campfire SOWs (T25).**
-
+>
 > **Rev. 2.2 (2026-12-09)** owner decision after round 2 review: the hook sends `w1`/`w2` only when the shell recognises `w1` as a command, alias, function, builtin or keyword; otherwise they are empty and `name` is `null`, whatever the exit code (a mistyped password with `*?[` exits 1, not 127). **§6 changed again: copy it into the commit-garden and campfire SOWs.**
 >
 > **Rev. 2.1 (2026-12-09)** owner decisions on the design: exit 127 sends no words and logs `name: null`, panic/sad beat snort, signal exits skip decay, `GOBLIN_SEGMENT_PLAIN` for starship, plus approved design deviations D1–D7. **Section 6 changed again (`command.name`): copy it into the commit-garden and campfire SOWs too.**
+>
+> **Rev. 2 (2026-12-09)** fixes from the review: a single `$?` capture, mood computed in the prompt call (no one-prompt lag), no full command line in argv, a workable idle model, `errors` always null in v1, hash format fixed, lock-protected log trim, rotation detection for readers, file permissions, segment placement, empty-Enter handling, mood precedence, compiled config cache, bash-preexec, pty-based hook tests, early timing check. **Section 6 changed: copy it into the commit-garden and campfire SOWs too.**
 
 ---
 

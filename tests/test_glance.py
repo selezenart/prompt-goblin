@@ -91,6 +91,58 @@ def test_trim_or_inode_change_jumps_to_end(tmp_path):
     assert latest is None
 
 
+def test_trim_rereads_new_file_skipping_seen(tmp_path):
+    p = mk(tmp_path, [ev(ts="2026-12-11T09:00:00+01:00"), ev(ts="2026-12-11T09:30:00+01:00")])
+    _, cur = glance.read_garden(p, None)
+    seen = glance._iso_epoch("2026-12-11T10:00:00+01:00")
+    new = str(tmp_path / "n")
+    with open(new, "w") as f:
+        f.write(ev("grow", ts="2026-12-11T09:30:00+01:00") + "\n" + ev("wilt", ts="2026-12-11T10:00:01+01:00") + "\n")
+    os.replace(new, p)
+    latest, cur2 = glance.read_garden(p, cur, seen)
+    assert latest["change"] == "wilt" and cur2 == end_cursor(p)
+    latest, _ = glance.read_garden(p, [cur2[0] + 1, 0], glance._iso_epoch("2026-12-11T10:00:01+01:00"))
+    assert latest is None  # nothing replays
+
+
+def test_iso_epoch():
+    assert glance._iso_epoch("1970-01-02T00:00:00Z") == 86400.0
+    assert glance._iso_epoch("2026-12-11T10:00:00+01:00") == glance._iso_epoch("2026-12-11T09:00:00Z")
+    assert glance._iso_epoch("garbage") is None
+
+
+@pytest.mark.parametrize("change", ["bloom", "", "GROW", "grow\x1b[2J", 3])
+def test_unknown_change_ignored(tmp_path, change):
+    p = mk(tmp_path, [cmdline()])
+    _, cur = glance.read_garden(p, None)
+    append(p, [ev(change)])
+    assert glance.read_garden(p, cur)[0] is None
+
+
+@pytest.mark.parametrize("ts", ["2026\x1b]0;x\x07", "a" * 41, "caf\u00e9", "t\n", 5])
+def test_bad_ts_stored_empty(tmp_path, ts):
+    p = mk(tmp_path, [cmdline()])
+    _, cur = glance.read_garden(p, None)
+    append(p, [ev(ts=ts)])
+    latest, _ = glance.read_garden(p, cur)
+    assert latest["change"] == "grow" and latest["ts"] == ""
+
+
+def test_window_start_on_line_start_keeps_first_line(tmp_path):
+    p = mk(tmp_path, [cmdline()])
+    _, cur = glance.read_garden(p, None)
+    base = json.loads(ev("replant"))
+    base["pad"] = ""
+    pad = glance._MAX_READ - 1 - len(json.dumps(base))
+    base["pad"] = "p" * pad
+    first = json.dumps(base)
+    assert len(first) == glance._MAX_READ - 1
+    with open(p, "a") as f:
+        f.write("x" * 50 + "\n" + first + "\n")  # window start == first line start
+    latest, _ = glance.read_garden(p, cur)
+    assert latest is not None and latest["change"] == "replant"
+
+
 def test_missing_file(tmp_path):
     p = str(tmp_path / "none.jsonl")
     assert glance.read_garden(p, [1, 2]) == (None, None)
@@ -147,6 +199,23 @@ def test_imports_only_os_json():
 ])
 def test_side_for(win, gx, gy, ps, want):
     assert glance.side_for(win, gx, gy, ps) == want
+
+
+def test_side_for_stale_cache():
+    now = 1_000_000.0
+    w = {"x": 100, "y": 0, "w": 200}
+    assert glance.side_for(dict(w, ts=now - 60), 500, 1, "left", now) == "right"
+    assert glance.side_for(dict(w, ts=now - 86401), 500, 1, "left", now) == "left"
+    assert glance.side_for(dict(w), 500, 1, "left", now) == "left"  # no ts
+    assert glance.side_for({"method": None, "ts": now}, 500, 1, "left", now) == "left"
+
+
+def test_state_glance_rejects_bad_change_and_ts(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    for g in ({"change": "bloom", "x": 1, "y": 1, "ts": "t"}, {"change": "grow", "x": 1, "y": 1, "ts": "\x1b[2J"},
+              {"change": "grow", "x": 1, "y": 1, "ts": "a" * 41}):
+        state.atomic_write_json(state.state_path(), {"v": 1, "glance": g})
+        assert state.load_state()["glance"] is None
 
 
 def test_config_keys():

@@ -28,7 +28,7 @@ DEFAULT_STATE = {
     "last_segment": "",
     "garden_cursor": None,
     "glance": None,
-    "garden_seen_ts": 0.0,
+    "garden_seen_ts": 0.0,  # float epoch: time.time() when a glance event was last taken (not the event's ISO ts)
 }
 
 _MOODS = tuple(m for m in mood.MOODS if m != "snort")
@@ -46,6 +46,10 @@ def _is_int(x):
 
 def _is_num(x):
     return isinstance(x, (int, float)) and not isinstance(x, bool) and x == x
+
+
+def _safe_ts(x):
+    return isinstance(x, str) and len(x) <= 40 and all(" " <= c <= "~" for c in x)
 
 
 def _str_list(x):
@@ -154,7 +158,7 @@ def load_state():
     if (isinstance(cur, list) and len(cur) == 2 and all(_is_int(i) and i >= 0 for i in cur)):
         st["garden_cursor"] = list(cur)
     g = raw.get("glance")
-    if (isinstance(g, dict) and isinstance(g.get("change"), str) and isinstance(g.get("ts"), str)
+    if (isinstance(g, dict) and g.get("change") in ("grow", "wilt", "replant") and _safe_ts(g.get("ts"))
             and all(g.get(k) is None or _is_num(g.get(k)) for k in ("x", "y"))):
         st["glance"] = {"change": g["change"], "x": g.get("x"), "y": g.get("y"), "ts": g["ts"]}
     if _is_num(raw.get("garden_seen_ts")):

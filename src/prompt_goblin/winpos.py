@@ -15,7 +15,8 @@ import time
 
 from . import state
 
-TIMEOUT = 2.0           # total seconds for one locate()
+TIMEOUT = 2.0           # total seconds for one locate() (background and non-mac)
+FOREGROUND_MAC_TIMEOUT = 60.0   # `goblin doctor` on macOS: the first osascript may wait on the Automation dialog
 TTL = 60                # cache lifetime, seconds
 DENIED_TTL = 24 * 3600
 SEEN_WINDOW = 7 * 24 * 3600
@@ -124,7 +125,7 @@ class _Run:
             return "timeout"
         try:
             p = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                 stderr=subprocess.PIPE, universal_newlines=True,
+                                 stderr=subprocess.PIPE, encoding="utf-8", errors="replace",
                                  start_new_session=True)
         except (FileNotFoundError, PermissionError):
             return "missing"
@@ -167,7 +168,7 @@ def read_cache(tty):
     return d
 
 
-def _write_cache(tty, result, consent, now):
+def _write_cache(tty, result, now):
     path = _cache_file(tty)
     if not path:
         return
@@ -175,10 +176,38 @@ def _write_cache(tty, result, consent, now):
     for k in ("x", "y", "w", "h", "reason"):
         if k in result:
             d[k] = result[k]
-    if consent:
-        d["consent"] = consent
     try:
         state.atomic_write_json(path, d)
+    except Exception:
+        pass
+
+
+def _consent_file():
+    return os.path.join(state.state_dir(), "win", "consent.json")
+
+
+def _read_consent():
+    d = state._read_json(_consent_file())
+    return d if isinstance(d, dict) else {}
+
+
+def _has_consent(prog):
+    return _read_consent().get(prog) == "ok"
+
+
+def _set_consent(prog, ok):
+    """Consent is per terminal app (TERM_PROGRAM), not per tty: tty names are reused across apps."""
+    try:
+        d = _read_consent()
+        if ok:
+            if d.get(prog) == "ok":
+                return
+            d[prog] = "ok"
+        else:
+            if prog not in d:
+                return
+            d.pop(prog)
+        state.atomic_write_json(_consent_file(), d)
     except Exception:
         pass
 
@@ -206,12 +235,12 @@ def _skip_reason(env, platform):
     return None
 
 
-def _locate_mac(tty, env, foreground, run, cached):
+def _locate_mac(tty, env, foreground, run):
     prog = env.get("TERM_PROGRAM")
     if prog not in ("Apple_Terminal", "iTerm.app"):
         return {"method": None, "reason": "terminal"}
-    if not foreground and not (cached and cached.get("consent") == "ok"):
-        return {"method": None, "reason": "denied"}
+    if not foreground and not _has_consent(prog):
+        return {"method": None, "reason": "no-consent"}
     res = run(["osascript", "-e", osascript_script(prog), tty])
     if res == "missing":
         return {"method": None, "reason": "no-tool"}
@@ -219,10 +248,15 @@ def _locate_mac(tty, env, foreground, run, cached):
         return {"method": None, "reason": "error"}
     rc, out, err = res
     if rc != 0:
-        return {"method": None, "reason": "denied" if "-1743" in (err or "") else "error"}
+        if "-1743" in (err or ""):
+            _set_consent(prog, False)
+            return {"method": None, "reason": "denied"}
+        return {"method": None, "reason": "error"}
     box = parse_osascript_bounds(out)
     if not box:
         return {"method": None, "reason": "error"}
+    if foreground:
+        _set_consent(prog, True)
     box["method"] = "osascript-iterm" if prog == "iTerm.app" else "osascript-terminal"
     return box
 
@@ -258,55 +292,39 @@ def _locate_x11(env, run):
 def locate(tty, foreground=True):
     """-> {"x","y","w","h","method"} or {"method": None, "reason": ...}. Writes the cache; never raises.
 
-    Background (foreground=False) never runs osascript unless a foreground run succeeded before
-    (cache consent == "ok"), so no macOS Automation dialog can pop up from a prompt hook.
+    Reasons: ssh tmux wsl wayland no-display terminal no-tool error, "denied" (a real macOS
+    -1743, cached 24 h) and "no-consent" (background asked before `goblin doctor` was allowed
+    for this terminal app; normal 60 s TTL, retried once consent exists).
+    Background (foreground=False) never runs osascript unless a foreground run succeeded for the
+    same TERM_PROGRAM (win/consent.json), so no Automation dialog can pop up from a prompt hook.
+    Foreground osascript gets FOREGROUND_MAC_TIMEOUT so the user can answer that dialog.
     """
     try:
+        if not ttykey(tty) or str(tty).startswith("-"):
+            return {"method": None, "reason": "error"}
         env = os.environ
         now = time.time()
         reason = _skip_reason(env, sys.platform)
-        cached = read_cache(tty)
         if reason:
             result = {"method": None, "reason": reason}
+        elif sys.platform == "darwin":
+            result = _locate_mac(tty, env, foreground, _Run(FOREGROUND_MAC_TIMEOUT if foreground else TIMEOUT))
+        elif sys.platform.startswith("linux"):
+            result = _locate_x11(env, _Run(TIMEOUT))
         else:
-            run = _Run(TIMEOUT)
-            if sys.platform == "darwin":
-                result = _locate_mac(tty, env, foreground, run, cached)
-            elif sys.platform.startswith("linux"):
-                result = _locate_x11(env, run)
-            else:
-                result = {"method": None, "reason": "terminal"}
-        consent = cached.get("consent") if cached else None
-        if str(result.get("method") or "").startswith("osascript") and foreground:
-            consent = "ok"
-        elif result.get("reason") == "denied" and foreground:
-            consent = None          # a foreground -1743 / refusal withdraws consent
-        if consent != "ok":
-            consent = None
-        _write_cache(tty, result, consent, now)
+            result = {"method": None, "reason": "terminal"}
+        _write_cache(tty, result, now)
         return result
     except Exception:
         return {"method": None, "reason": "error"}
 
 
 def _to_epoch(v):
-    if isinstance(v, bool):
+    """garden_seen_ts is a float epoch (state.load_state, set by cmd_prompt); anything else -> None."""
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
         return None
-    if isinstance(v, (int, float)):
-        return float(v)
-    if isinstance(v, str):
-        s = v.strip()
-        if s.endswith("Z"):
-            s = s[:-1] + "+00:00"
-        try:
-            import datetime
-            dt = datetime.datetime.fromisoformat(s)
-            if dt.tzinfo is None:
-                return time.mktime(dt.timetuple())
-            return dt.timestamp()
-        except ValueError:
-            return None
-    return None
+    v = float(v)
+    return v if v == v and v > 0 else None
 
 
 def refresh_if_due(tty, cfg, st):

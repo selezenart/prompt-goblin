@@ -1,1 +1,1 @@
-pass: round 10 re-review (fix round 1) APPROVED: all 3 should-fix and 3 nits fixed; 1 new nit (unused GARDEN_PY precondition). See review.md.
+fail: round 11 CHANGES NEEDED, 1 blocker (macOS consent cached per tty, not per terminal app; background osascript can reach an unconsented app), 6 should-fix; see review.md

@@ -1,50 +1,50 @@
-# Review: build round 10 (T23: re-load stacks faces) + plan/docs + commit-garden integration script
+# Review: round 11 (T22a, T22c, T22d, T22e, T24a)
 
-Verdict: **CHANGES NEEDED** (0 blockers, 3 should-fix, 3 nits)
+Branch `build/round-11`, diff `origin/main...HEAD` (673e8fc). Reference: `01_architecture/output/design-v1.1.md` (approved, §F), `tasks.md` Milestone 5, SOW rev. 2.3.
 
-Diff: round base is `2ef1dfe` (origin/main, merge of #8). Local `main` is stale at `78333be` (#7), so a literal `git diff main...HEAD` also shows all of round 9. I reviewed `git diff 2ef1dfe..HEAD` (commits 24a6ebc, 0fdfb54): `src/prompt_goblin/hooks/zsh.sh` (+3), `tests/test_r10_reload.py`, `_tools/integration_commit_garden.py`, `04_test/output/integration-commit-garden.md`, `01_architecture/output/tasks.md`, `00_brief/design-goblin.md`, `AGENTS.md`.
+**Verdict: CHANGES NEEDED** (1 blocker, 6 should-fix, 6 nit)
 
-Tests: `tests/test_r10_reload.py` 4 passed; red proven (see below). Full suite not completed by me: it ran over 7 min without output and was auto-moved to background, so I stopped it (foreground-only brief). Tester (04) owns the full run.
+Targeted tests run in the foreground: `test_glance, test_glance_faces, test_winpos, test_export_moods, test_hotpath, test_state, test_config, test_faces, test_mood`: 300 passed. A fresh export written to the scratchpad is byte-identical to the committed `02_build/output/goblin-moods.js`. `_tools/links.py`: only the known `docs/goblin.gif` is broken.
 
-## What I checked and found to be fine
+What is fine: `glance.py` imports only `os`/`json`, and the unchanged-file case is one `stat` with no `open` (tested). A FIFO or device in place of the log is never opened, because its size is 0. Hostile JSON (deep nesting, NaN/inf, bools, huge ints) is caught or nulled. winpos uses argv lists, `stdin=DEVNULL`, one 2 s shared deadline, `start_new_session` + `killpg`, and passes the tty to osascript only as an argument (the script is a constant). The cache dir is 0700 and files are 0600 via `atomic_write_json`. Nothing leaves the machine. Old state files and old `config.cache.json` files (missing keys, so they get recompiled) still load. Export is deterministic, and the stale-file test message says "re-export ... and copy into the demo". The SOW §6 `garden` row matches design A.1 word for word.
 
-- **Strip correctness (`zsh.sh:10`).** `RPROMPT=${RPROMPT/"$__goblin_prev"/}`: the pattern is double-quoted, so `*`, `?`, `[`, `(`, `%`, `\` and ESC in the segment match literally, whatever `GLOB_SUBST`/`KSH_ARRAYS`/`SH_WORD_SPLIT` the user has set (this line runs outside `emulate -L`). A real segment is `%{ESC[31m%}[1]%{ESC[0m%} %{ESC[34m%}(; _ ;)%{ESC[0m%}`, and it matches byte for byte. Only the first match is removed, and the same unanchored match is already used in `__goblin_apply` (`zsh.sh:55`). An anchored `#` would break rc files that do `RPROMPT="X $RPROMPT"`, so unanchored is the right choice. A user RPROMPT that already contains the exact segment, with its `%{..%}` colour codes, is not realistic. If the rc file re-sets RPROMPT before the eval, the stale segment is no longer there and the strip does nothing (correct).
-- `RPS1` is the same parameter as `RPROMPT` in zsh, so it is covered. For `prompt_subst` users, the stored text is matched literally and nothing is expanded. `${__goblin_prev-}` is safe under `nounset`. `GOBLIN_PLACEMENT=none` followed by a re-load: the strip still removes the old face, and the face is then gone (desired).
-- **Hooks are not registered twice.** `add-zsh-hook` already skips duplicates. I checked this with `zsh -f`: calling `add-zsh-hook precmd f` twice leaves `precmd_functions=(f)`. The strip runs before the `typeset -g ... __goblin_prev=` reset on line 13, which is the right order.
-- **bash is immune.** The whole body is guarded by `-z ${__goblin_loaded:-}` (`bash.sh:8-9`), so a second `source` or a second `eval "$(goblin init bash)"` defines and resets nothing, and `__goblin_prev` keeps its value. On the second eval, bash-preexec is skipped because it is already imported, and the `__bp_adjust_histcontrol` no-op is simply defined again. Both bash cases pass.
-- **The tests can fail.** I extracted HEAD into the scratchpad and deleted `zsh.sh:10`. `test_zsh_sourcing_hook_three_times_keeps_one_face` then fails with `segment stacked: '[G:ok] [G:ok] [G:ok] USERTXT'`. With the fix, `tests/test_r10_reload.py` gives 4 passed. `_check` asserts the exact prompt (`seg + " " + USER`), not only a count. `Session` points HOME, ZDOTDIR and XDG_* at tmp_path (`tests/shellpty.py:39-45,93`), and the eval tests use the real `goblin` under that HOME. The tests do no git writes.
-- **Integration script.** Everything runs under `tempfile.mkdtemp` with a fake HOME, XDG_*, `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_NOSYSTEM` and `GIT_CEILING_DIRECTORIES`. commit-garden is only imported, `sys.dont_write_bytecode` is set before the import, and `git status` in commit-garden is clean. Git commits go only to `$TMP/work/demo-repo`. The report replaces TMP with `$TMP`.
+## Findings (most severe first)
 
-## Findings
+1. **blocker** `src/prompt_goblin/winpos.py:213-214` and `:279-286`: macOS consent is stored per tty and is not tied to the terminal app.
+   - Problem 1: `consent: "ok"` lives in `win/<ttykey>.json`, and `_locate_mac` trusts it for whatever `TERM_PROGRAM` is current. macOS reuses tty names. A `ttys003` cache granted by `doctor` in Terminal.app therefore lets a later background `record` in iTerm2 on `ttys003` run `tell application "iTerm2"`, which can show the Automation consent dialog from a background job. That breaks A.2 ("a background job must never pop up a dialog").
+   - Problem 2: in the other direction, consent given once by `goblin doctor` only covers the one tty where doctor ran. Every other tab or window stays on the fallback, so on macOS the feature effectively works in one tab.
+   - Fix: keep consent per target app, not per tty, e.g. `<state_dir>/win/consent.json` = `{"Apple_Terminal": "ok", "iTerm.app": "ok"}` (0600). Check it in `_locate_mac` against the current `prog`, and clear only that app's entry on a foreground -1743.
+   - Tests: Terminal consent does not unlock iTerm2 on the same tty; consent from tty A unlocks background osascript for tty B with the same app.
+2. **should-fix** `src/prompt_goblin/glance.py:82-97` (+ `tests/test_glance.py:134-149`): `side_for` ignores how old the cached window is.
+   - Design A.4 says to ignore a cached window older than 24 h, and A.8 asks for "a stale cache" row in the `side_for` table. `side_for` has no `now`/`ts` input, and there is no such test. T22f would have to remember this on its own.
+   - Fix: take `now` (or `max_age`) and return `plant_side` when `win.get("ts")` is missing or older than 86400 s (`_DAY` is already defined and unused). Add the stale row and a `method: None` row to the table.
+3. **should-fix** `src/prompt_goblin/winpos.py:18` / `:272` (doctor path): on macOS, the first foreground osascript usually blocks on the Automation consent dialog.
+   - The 2 s deadline then kills osascript while the dialog is still open. Doctor reports `error`, no consent is recorded, and the user has to click Allow and run `goblin doctor` again. Design E only lists "may ask", but this makes the first run fail every time.
+   - Fix: let `locate(tty, foreground=True)` use a longer deadline for osascript (e.g. 30 s). Keep 2 s for the background. At minimum, return a reason T22f can print as "allow the dialog, then run `goblin doctor` again".
+4. **should-fix** `src/prompt_goblin/winpos.py:126-128`: `universal_newlines=True` decodes with strict errors.
+   - Invalid UTF-8 in tool output, e.g. a window title set by any program's escape sequences that `xwininfo` prints on its first line, raises `UnicodeDecodeError` from `communicate()`. The broad `except` in `locate` turns that into `reason: error` instead of trying the next tool, and the child is never reaped.
+   - Fix: `encoding="utf-8", errors="replace"` instead of `universal_newlines=True`. Add a test with a stub that prints a `\xff` byte in the xwininfo title.
+5. **should-fix** `src/prompt_goblin/glance.py:30-33`: `change` and `ts` are any string, up to about 4 KB, from a shared log that other programs write.
+   - They are stored in `state.json` and will be printed by `doctor`'s `garden` line (A.6, T22f). That allows terminal escape sequences from a hostile or garbled line, plus state bloat.
+   - Fix: in `_parse`, map `change` to `grow`/`wilt`/`replant`/`other`. Keep `ts` only if it is short (≤ 40 chars) and printable ASCII, else `""`. Mirror the same bounds in `state.load_state` (`state.py:157-159`).
+6. **should-fix** `src/prompt_goblin/glance.py:65-71`: when the 8 KB window starts after the cursor, the first line is always dropped, even when `start` falls exactly on a line start.
+   - That first line is then complete and may be the only `garden` event.
+   - Fix: drop the first line only when the byte at `start - 1` is not `\n`. One extra `os.pread`, or read from `start - 1` and check `buf[0]`. Add a test with the garden line starting exactly at `size - 8192`.
+7. **should-fix** `02_build/output/`: there is no implementer note for T22c, T22d, T22e or T24a.
+   - `03_review/CONTEXT.md` lists `../02_build/output/T*.md` for this round as input. Deviations and decisions (e.g. the reason `"denied"` for "no consent yet", `garden_seen_ts` as float) are not recorded anywhere.
+   - Fix: add `T22c.md`, `T22d.md`, `T22e.md`, `T24a.md`.
+8. **nit** `src/prompt_goblin/winpos.py:213-214`: "no foreground consent yet" is reported as `reason: "denied"` and cached for 24 h. `doctor`/`status` then cannot tell it apart from a real -1743. Use a separate reason such as `no-consent`, add it to the A.2 reason list, and decide its TTL explicitly.
+9. **nit** `src/prompt_goblin/winpos.py:258-268`: `locate()` does not validate `tty` itself. Only `refresh_if_due` checks `ttykey`. A tty value starting with `-` would reach osascript's argv after `-e script`, where BSD getopt can read it as an option. Return `{"method": None, "reason": "error"}` early when `ttykey(tty)` is None.
+10. **nit** Interface for T22f:
+    - `state.load_state` (`state.py:160`) keeps `garden_seen_ts` only as a number and silently resets an ISO string to 0.0. `winpos._to_epoch` accepts both, and `glance` gives only an ISO `ts`. If T22f stores the event's `ts` string, `refresh_if_due` never runs.
+    - Fix: document in glance's docstring (or the T22d note) that `cmd_prompt` stores `time.time()` when it sees an event, and drop the ISO branch of `_to_epoch` (with its lazy `datetime` import), or test the contract both ways.
+11. **nit** `src/prompt_goblin/glance.py:46-51` (design A.3 gap): `events.maybe_trim` replaces the log with `os.replace` (new inode) about once per 2,000 lines, roughly daily per SOW §6. A garden event written between the last prompt and a trim is then skipped by the "inode changed → jump to end" rule. This follows the design but is a silent loss. Accept it and note it in the design, or on an inode change scan only the last 8 KB for a `garden` line newer than the pending one.
+12. **nit** `tests/test_export_moods.py:49-70`: the "every classify branch" check (B.2 item 2) is only checked indirectly through command coverage. Assert the set of `mood.classify(...)` results over the grid against the full branch list, so a new branch without a grid row fails.
+13. **nit** `00_brief/SOW.md:9-11`: the rev. 2.3 entry sits between rev. 2 and rev. 2.2, and the unquoted blank line after it splits the blockquote. Move it to the top (newest first) with a `>` separator. Lines 5 ("prompt-goblin is the one that writes events") and 258 ("garden glyph in the prompt", a non-goal in design v1.1) now contradict v1.1. `AGENTS.md` "Current state" still says SOW rev. 2.2.
 
-1. **should-fix** `_tools/integration_commit_garden.py:14`: the default `COMMIT_GARDEN_DIR` is the owner's absolute home path (`/Users/<owner>/Documents/commit-garden`). This puts the owner's account name into a committed file of the (pushed) repo, and the script does not work on any other machine. Fix: no default. Require `COMMIT_GARDEN_DIR`, or default to a sibling folder `os.path.join(os.path.dirname(GOBLIN), "commit-garden")`, and exit with a clear message if `src/commit_garden` is missing.
-2. **should-fix** `AGENTS.md:33`: says "Integration with commit-garden tested", but `04_test/output/integration-commit-garden.md:3` reports **FAIL (7/8)**: the §6 contract text has drifted between the two SOWs (Clock/Reading/Writing differ, Permissions/NFS caveat/Size are missing, the `command.name` wording differs). This failure is not tracked anywhere: T22 only lists "SOW §6 synced" as a dependency. Fix: say "tested: 7/8, contract-text drift open" in AGENTS.md, and add a small task (owner/architect) to sync SOW §6 into the commit-garden SOW, or record that the owner accepts the drift.
-3. **should-fix** `02_build/output/`: there is no `T23.md` build note. Every other task has one (T01-T20), and 03_review/CONTEXT.md lists `02_build/output/T*.md` as an input. Fix: add T23.md with what changed, why bash needed no change, the red evidence and the test commands.
-4. **nit** `01_architecture/output/tasks.md` (T23 "Cause"/"Fix", around lines 187-189): claims bash has the same bug (`bash.sh:11` resets `__goblin_prev`) and asks for "Same for the bash side". In fact `bash.sh:11` sits inside the `__goblin_loaded` guard and never runs again, so bash was never affected and `bash.sh` is untouched. The line refs `zsh.sh:52-53`/`zsh.sh:10` are also off by 3 after the fix (now 55-56 and 13). Fix: correct the cause text (zsh only; bash is guarded) and mark the bash tests as guards against regressions rather than red-first.
-5. **nit** `_tools/integration_commit_garden.py:20-44,350`: TMP is removed only at the very end. An import error (lines 40-44) or a failing `git init` leaves `goblin-garden-it-*` behind in the system temp dir. Fix: wrap the run in `try/finally: shutil.rmtree(TMP, ignore_errors=True)`.
-6. **nit** `_tools/integration_commit_garden.py:116`: `home if True else None` is dead code (use `home=home`). Line 207 `open(LOG).read()` leaves the file handle open (use `with`). Lines 294-295 busy-wait on the writer processes with no timeout (a hung writer hangs the script): add a deadline, or `p.wait(timeout=60)`.
+## Interfaces T22f must wire (checked, consistent unless noted above)
 
-## Not covered (no finding)
-
-- A theme that rebuilds RPROMPT from scratch in its own precmd (p10k and similar) is already documented as `GOBLIN_PLACEMENT=none` territory. T23 does not change this.
-
-## Re-review (fix round 1)
-
-Verdict: **APPROVED** (0 blockers, 0 should-fix, 1 new nit)
-
-Checked `git diff HEAD~1 HEAD` (753ca4b) and `git diff origin/main...HEAD`. Product code (`zsh.sh`, `tests/test_r10_reload.py`) is unchanged since round 10. The large line count on `_tools/integration_commit_garden.py` comes from re-indenting the body under `try:`. With `--ignore-all-space` the real change is 36+/12-.
-
-Runs: `tests/test_r10_reload.py`: 4 passed. `_tools/integration_commit_garden.py`: checks 1-7 PASS, 8 FAIL (expected, T25), rc=1. No `goblin-garden-it-*` dir was left in the temp dir. `../commit-garden` stayed clean. `git grep artemselezen HEAD`: no hits. Side effect: the run regenerated `04_test/output/integration-commit-garden.md` with a new timestamp and new hashes, so that file is now modified in the working tree. I did not revert it.
-
-| # | sev | status | evidence |
-|---|---|---|---|
-| 1 | should-fix | **fixed** | `_tools/integration_commit_garden.py:16-26`: the home path is gone. Lookup order is `--garden`, then `COMMIT_GARDEN_DIR`, then `<repo>/../commit-garden`. The script exits with a clear message if `src/commit_garden` is missing. |
-| 2 | should-fix | **fixed** | `AGENTS.md:33` now says checks 1-7 pass and check 8 fails because of SOW lag (T25, owner). T25 was added in `tasks.md` and lists the missing items. |
-| 3 | should-fix | **fixed** | `02_build/output/T23.md` was added: cause (zsh only), fix, red evidence, results. |
-| 4 | nit | **fixed** | The T23 cause text in `tasks.md` now says zsh only, bash guarded by `bash.sh:8-9`, and gives the after-fix line refs `zsh.sh:55-56`/`:13`. "Same for the bash side" was removed. |
-| 5 | nit | **fixed** | The whole run is inside `try: ... finally: shutil.rmtree(TMP)` (`:32`, `:377-378`). |
-| 6 | nit | **fixed** | `home=home` (`:133`). `_read_text` and `with open` are used for file reads (`:107-109`, `:224`, `:329`). The writers have a 60 s deadline with `wait(timeout)` and are killed on timeout (`:311-318`). Writer stdout now goes to `DEVNULL`, which also avoids a pipe-full stall. |
-
-### New finding
-
-7. **nit** `_tools/integration_commit_garden.py:21-23` and docstring line 6: the script requires `<garden>/.venv/bin/python` to exist, but `GARDEN_PY` is never used anywhere else. commit-garden is imported in-process via `sys.path`. As a result, a checkout without a venv is rejected for no reason. Fix: drop the `GARDEN_PY` check and the "(must exist)" line, or actually use that interpreter.
+- `glance.read_garden(path, cursor) -> (None | {"change","x","y","ts"}, [ino, off] | None)`. `None` cursor when the log is missing. This matches `state` validation of `glance` and `garden_cursor`.
+- `mood.glance_display(display, change, side) -> (key, consumed)`. Keys exist in `faces.FACES`.
+- `glance.side_for(win, gx, gy, plant_side)`: `win` is the dict from `winpos.read_cache(tty)` (finding 2: no age check).
+- `winpos.refresh_if_due(tty, cfg_dict, st_dict)` and `winpos.locate(tty, foreground=True)`. Both never raise.

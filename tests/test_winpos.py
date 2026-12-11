@@ -71,6 +71,10 @@ def cache_file(tmp_path):
     return tmp_path / "state" / "prompt-goblin" / "win" / "ttys003.json"
 
 
+def consent_file(tmp_path):
+    return tmp_path / "state" / "prompt-goblin" / "win" / "consent.json"
+
+
 # ---------- pure parsers ----------
 
 def test_parse_osascript_bounds():
@@ -224,7 +228,7 @@ def test_background_never_runs_osascript_without_consent(stubs, monkeypatch):
     mac(monkeypatch)
     stubs.make("osascript", OSA_OK)
     r = winpos.locate(TTY, foreground=False)
-    assert r == {"method": None, "reason": "denied"}
+    assert r == {"method": None, "reason": "no-consent"}
     assert stubs.calls() == []
 
 
@@ -232,7 +236,8 @@ def test_background_runs_osascript_with_consent_flag(stubs, monkeypatch, tmp_pat
     mac(monkeypatch)
     stubs.make("osascript", OSA_OK)
     winpos.locate(TTY, foreground=True)
-    assert json.loads(cache_file(tmp_path).read_text())["consent"] == "ok"
+    assert json.loads(consent_file(tmp_path).read_text()) == {"Apple_Terminal": "ok"}
+    assert "consent" not in json.loads(cache_file(tmp_path).read_text())
     n = len(stubs.calls())
     r = winpos.locate(TTY, foreground=False)
     assert r["method"] == "osascript-terminal" and len(stubs.calls()) == n + 1
@@ -244,8 +249,8 @@ def test_error_1743_is_denied(stubs, monkeypatch, tmp_path):
                stderr="execution error: Not authorized to send Apple events to Terminal. (-1743)")
     r = winpos.locate(TTY, foreground=True)
     assert r == {"method": None, "reason": "denied"}
-    assert "consent" not in json.loads(cache_file(tmp_path).read_text()) or \
-        json.loads(cache_file(tmp_path).read_text())["consent"] != "ok"
+    assert json.loads(cache_file(tmp_path).read_text())["reason"] == "denied"
+    assert not consent_file(tmp_path).exists() or "Apple_Terminal" not in json.loads(consent_file(tmp_path).read_text())
 
 
 def test_osascript_no_match_is_error(stubs, monkeypatch):
@@ -302,11 +307,12 @@ def test_refresh_runs_and_caches(stubs, monkeypatch, tmp_path):
     assert cache_file(tmp_path).exists() and len(stubs.calls()) == 1
 
 
-def test_refresh_iso_timestamp(stubs, monkeypatch, tmp_path):
+def test_refresh_iso_timestamp_is_ignored(stubs, monkeypatch, tmp_path):
+    # garden_seen_ts is a float epoch (state.load_state); ISO strings are not accepted
     _setup_x11(stubs, monkeypatch)
     ts = time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(time.time() - 3600))
     winpos.refresh_if_due(TTY, {"garden_glance": True}, {"garden_seen_ts": ts})
-    assert len(stubs.calls()) == 1
+    assert stubs.calls() == []
 
 
 @pytest.mark.parametrize("cfg,st,tty", [
@@ -340,20 +346,34 @@ def test_refresh_respects_ttl(stubs, monkeypatch, tmp_path):
 
 def test_refresh_denied_ttl_is_24h(stubs, monkeypatch, tmp_path):
     mac(monkeypatch)
-    stubs.make("osascript", OSA_OK)
+    stubs.make("osascript", "", rc=1, stderr="Not authorized (-1743)")
     cfg = {"garden_glance": True}
-    winpos.refresh_if_due(TTY, cfg, _seen())       # no consent: denied cached, no osascript
-    assert stubs.calls() == []
+    winpos.locate(TTY, foreground=True)            # real denial, cached 24 h
     f = cache_file(tmp_path)
     d = json.loads(f.read_text())
     assert d["reason"] == "denied"
+    n = len(stubs.calls())
     d["ts"] -= 3600
     f.write_text(json.dumps(d))
     winpos.refresh_if_due(TTY, cfg, _seen())
-    assert json.loads(f.read_text())["ts"] == d["ts"]   # untouched, still inside 24 h
+    assert json.loads(f.read_text())["ts"] == d["ts"] and len(stubs.calls()) == n
     d["ts"] -= 24 * 3600
     f.write_text(json.dumps(d))
     winpos.refresh_if_due(TTY, cfg, _seen())
+    assert json.loads(f.read_text())["ts"] > d["ts"]
+    assert len(stubs.calls()) == n                  # no consent: still no background osascript
+
+
+def test_no_consent_is_not_cached_24h(stubs, monkeypatch, tmp_path):
+    mac(monkeypatch)
+    stubs.make("osascript", OSA_OK)
+    winpos.refresh_if_due(TTY, {"garden_glance": True}, _seen())
+    f = cache_file(tmp_path)
+    d = json.loads(f.read_text())
+    assert d["reason"] == "no-consent" and stubs.calls() == []
+    d["ts"] -= 61
+    f.write_text(json.dumps(d))
+    winpos.refresh_if_due(TTY, {"garden_glance": True}, _seen())
     assert json.loads(f.read_text())["ts"] > d["ts"]
 
 
@@ -367,7 +387,76 @@ def test_refresh_keeps_consent(stubs, monkeypatch, tmp_path):
     f.write_text(json.dumps(d))
     winpos.refresh_if_due(TTY, {"garden_glance": True}, _seen())
     nd = json.loads(f.read_text())
-    assert nd["consent"] == "ok" and nd["method"] == "osascript-terminal"
+    assert nd["method"] == "osascript-terminal"
+    assert json.loads(consent_file(tmp_path).read_text())["Apple_Terminal"] == "ok"
+
+
+def test_consent_is_per_app_not_per_tty(stubs, monkeypatch, tmp_path):
+    mac(monkeypatch, "Apple_Terminal")
+    stubs.make("osascript", OSA_OK)
+    winpos.locate(TTY, foreground=True)
+    n = len(stubs.calls())
+    mac(monkeypatch, "iTerm.app")                       # same tty, other app
+    r = winpos.locate(TTY, foreground=False)
+    assert r["reason"] == "no-consent" and len(stubs.calls()) == n
+    mac(monkeypatch, "Apple_Terminal")                  # other tty, same app
+    r = winpos.locate("/dev/ttys009", foreground=False)
+    assert r["method"] == "osascript-terminal" and len(stubs.calls()) == n + 1
+
+
+def test_consent_file_private_and_denial_clears_only_that_app(stubs, monkeypatch, tmp_path):
+    mac(monkeypatch, "iTerm.app")
+    stubs.make("osascript", OSA_OK)
+    winpos.locate(TTY, foreground=True)
+    mac(monkeypatch, "Apple_Terminal")
+    winpos.locate(TTY, foreground=True)
+    assert stat.S_IMODE(consent_file(tmp_path).stat().st_mode) == 0o600
+    stubs.make("osascript", "", rc=1, stderr="(-1743)")
+    winpos.locate(TTY, foreground=True)
+    assert json.loads(consent_file(tmp_path).read_text()) == {"iTerm.app": "ok"}
+
+
+def test_unknown_terminal_never_gets_consent(stubs, monkeypatch, tmp_path):
+    mac(monkeypatch, "WezTerm")
+    stubs.make("osascript", OSA_OK)
+    for fg in (True, False):
+        assert winpos.locate(TTY, foreground=fg)["reason"] == "terminal"
+    assert stubs.calls() == [] and not consent_file(tmp_path).exists()
+
+
+def test_foreground_osascript_waits_for_consent_dialog(stubs, monkeypatch, tmp_path):
+    mac(monkeypatch)
+    monkeypatch.setattr(winpos, "TIMEOUT", 0.3)
+    monkeypatch.setattr(winpos, "FOREGROUND_MAC_TIMEOUT", 5.0)
+    stubs.make("osascript", OSA_OK, sleep=1)
+    assert winpos.locate(TTY, foreground=True)["method"] == "osascript-terminal"
+    # background keeps the short deadline
+    assert winpos.locate(TTY, foreground=False) == {"method": None, "reason": "error"}
+
+
+def test_foreground_timeout_default_is_long():
+    assert winpos.FOREGROUND_MAC_TIMEOUT >= 30 and winpos.TIMEOUT <= 3
+
+
+def test_locate_rejects_bad_tty(stubs, monkeypatch, tmp_path):
+    mac(monkeypatch)
+    stubs.make("osascript", OSA_OK)
+    for bad in ("-e", "--help", "ttys003", "/tmp/x", "/dev/../etc/x", None, 5, ""):
+        assert winpos.locate(bad, foreground=True) == {"method": None, "reason": "error"}
+    assert stubs.calls() == []
+
+
+def test_x11_invalid_utf8_output_is_decoded(stubs, monkeypatch):
+    linux(monkeypatch)
+    monkeypatch.setenv("WINDOWID", "0x4a00007")
+    (stubs.path / "xdotool").write_text("#!/bin/sh\nexit 1\n")
+    (stubs.path / "xdotool").chmod(0o755)
+    x = stubs.path / "xwininfo"
+    x.write_text("#!/bin/sh\nprintf 'xwininfo: Window id: 0x1 \"\\377bad\"\\n'\n"
+                 "printf '  Absolute upper-left X:  120\\n  Absolute upper-left Y:  80\\n  Width: 900\\n  Height: 600\\n'\n")
+    x.chmod(0o755)
+    r = winpos.locate(TTY)
+    assert r["method"] == "xwininfo" and r["w"] == 900
 
 
 def test_refresh_never_raises(stubs, monkeypatch):
