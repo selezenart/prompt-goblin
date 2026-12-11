@@ -3,6 +3,8 @@ from __future__ import annotations
 
 MOODS = ("ok", "happy", "love", "sad", "panic", "sleepy", "snort")
 PRECEDENCE = ("panic", "sad", "love", "happy", "ok")
+GLANCE_OVER = ("ok", "happy", "love")
+_GLANCE_KIND = {"grow": "happy", "wilt": "worry"}
 SIGNAL_EXITS = frozenset({130, 146, 148})
 
 _DEF_HAPPY = ("make", "cc", "gcc", "pytest", "norminette")
@@ -123,3 +125,11 @@ def step(prev_mood: str, prev_age: int, cmd: "Optional[Cmd]", idle_s: float, cfg
 
 def force(mood: str) -> Result:
     return Result(mood, 0, mood, None, True)
+
+
+def glance_display(display: str, change: "Optional[str]", side: str) -> "Tuple[str, bool]":
+    """(new display, consumed). Shows the glance only over ok/happy/love; otherwise keeps it pending."""
+    if change is None or display not in GLANCE_OVER:
+        return display, False
+    side = "left" if side == "left" else "right"
+    return "glance_%s_%s" % (_GLANCE_KIND.get(change, "ok"), side), True
