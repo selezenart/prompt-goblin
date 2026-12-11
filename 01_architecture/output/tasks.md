@@ -181,6 +181,50 @@ All acceptance commands assume that venv is active.
 - Depends on: T19 (T20 recommended). parallel: yes (with T20)
 - Acceptance: every cell is marked pass/fail with notes, and any fail becomes a finding for 02.
 
+## Round 10 (v1 bug fix)
+
+### T23 Re-loading the rc file stacks goblin faces in the prompt (S, bug)
+- Reported by the owner 2026-12-11 with a screenshot: each `source ~/.zshrc` adds another face to `RPROMPT`, e.g. `[2] (; _ ;) (^ 3 ^)~ (^ 3 ^)~`; the old faces never go away.
+- Cause: the hook remembers the segment it last put in the prompt in `__goblin_prev` and strips it before adding the new one (`zsh.sh:52-53`, `bash.sh:88-89`). On load, `zsh.sh:10` and `bash.sh:11` reset `__goblin_prev=`, so after a re-load the old segment is no longer known and stays in `RPROMPT`/`PS1` for good.
+- Fix: on load, if `__goblin_prev` is already set, first strip it from `RPROMPT` (zsh) / `PS1` (bash), then reset. Same for the bash side. Do not touch anything else in the user's prompt.
+- Tests: pty zsh and bash, source the rc file 3 times, run a failing command → exactly one goblin face in the prompt, the user's own `RPROMPT`/`PS1` text unchanged. Prove red on the current hook first.
+- Owns: `src/prompt_goblin/hooks/zsh.sh`, `src/prompt_goblin/hooks/bash.sh`, new `tests/test_r10_reload.py`.
+- Depends on: round 9 merged. parallel: yes (with T21).
+- Acceptance: `python3 -m pytest tests/test_r10_reload.py -q`, then the full suite.
+
+## Milestone 5 (v1.1): goblin and commit-garden
+
+### T22 Goblin looks toward the plant and reacts (M, needs-owner: yes, design first)
+- Requested by the owner 2026-12-11. Not part of v1; starts after round 9 is merged and the architect has a design.
+- Design basis: `00_brief/design-goblin.md` ("Goblin ↔ garden link": a commit in the goblin's terminal grows the plant, which sways for 350 ms; the pixel sprite from T24 is the one that turns).
+- Goal: a short goblin animation in which the face turns toward the commit-garden plant widget and shows an emotion about it (e.g. glances at the plant after a commit, beams when the plant grows, worries when it wilts).
+- Builds on SOW §5.6/§6 v1.1: commit-garden may write `garden` events (`stage`, `health` 0..1) to the shared log; the goblin reads them. Today commit-garden only reads the log, so this needs a matching change on the garden side (its own SOW and owner).
+- Open questions for the architect (answer before any code):
+  1. "Toward the plant": the prompt cannot know where the widget is on screen. Fixed side (eyes shift right, e.g. `(o . o)` → `( o .o)`), or a config option `plant_side = left|right`?
+  2. Animation in a prompt: a few frames via zsh `zle reset-prompt` on a timer (zsh only; bash shows the last frame), or a single "glance" face for one prompt? Must keep the hot-path and 50 ms budget, and must not fight live sleep's `TMOUT`/`TRAPALRM`.
+  3. Triggers and emotions: which garden events (grow, new stage, wilt, health drop) map to which faces; how long the reaction lasts; does it override sad/panic (Q3 precedence)?
+  4. Who writes `garden` events and how often (commit-garden on stage/health change only), and the contract bump: new event name under `v:1` is allowed by §6 (readers skip unknown events).
+- Owns (tentative): `src/prompt_goblin/faces.py`, `mood.py`, `hooks/zsh.sh`, new tests; commit-garden side is a separate task in that repo.
+- Depends on: round 9 merged; SOW §6 synced into the commit-garden SOW; owner answers to the open questions.
+- Acceptance: defined by the architect with the design.
+
+### T24 Pixel goblin and web demo, following the design reference (M, needs-owner: yes, design first)
+- Requested by the owner 2026-12-11: "follow the design made earlier". Spec: `00_brief/design-goblin.md` (exact palette, fonts, 16x16 sprite rects per mood, prompt format, demo commands), copied from the owner's "Small Useless Friends" design page (claude.ai artifact of 2026-12-09). Screenshot: `00_brief/design-reference.png`. The spec wins over this summary.
+- What the reference shows:
+  - Left panel: a pixel-art goblin. Light-green square head with a brighter top band, two ears sticking out sideways, two dark square eyes, a small dark mouth, a darker green chin line, and a purple body below. Flat colours, no outlines, on a dark purple-grey panel.
+  - Right panel: a dark terminal. Muted light text `welcome. type "help". the goblin is listening.`, then a yellow-green prompt `goblin@shell (o . o) $` that carries the current mood face.
+  - Monospace font, rounded card around both panels.
+- Goal: an interactive browser demo of the goblin in that look: a fake shell (`help`, `pet`, `feed`, `sleep`, a failing command, a commit) where the prompt face and the pixel goblin change with the same mood rules as the CLI (SOW §4 faces table; one sprite per mood: ok, happy, love, sad, panic, sleepy, snort).
+- Uses: the itch.io page the owner may publish, and the README GIF (`docs/goblin.gif`, T18) can be recorded from it. The pixel goblin is also the base for T22 (it can turn toward the plant).
+- Open questions for the architect / owner:
+  1. Where it lives: `web/` in this repo (static HTML/CSS/JS, no build step, no network) or a separate itch.io repo?
+  2. Mood rules in JS: port `mood.py` by hand (risk of drift) or generate a small data file from `faces.py`/`mood.py` with a script in `_tools/`, plus a test that both agree?
+  3. Sprites: the design already defines them as 16x16 SVG rects per mood (`design-goblin.md`); keep SVG, add the missing `snort` sprite in the same style.
+  4. Should the real terminal ever show the pixel goblin (e.g. `goblin status` with half-block characters), or stay text-only?
+- Owns (tentative): new `web/` folder, `_tools/` export script, its tests. No change to the CLI hot path.
+- Depends on: round 9 merged; owner answers. parallel: yes (independent of T23).
+- Acceptance: defined with the design; at least a side-by-side check against `00_brief/design-reference.png`, keyboard-only use, and the mood sequence from AC1/AC2 reproduced in the demo.
+
 ---
 
 ## Parallel groups (rounds)
