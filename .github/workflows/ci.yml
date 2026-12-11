@@ -1,24 +1,38 @@
 name: CI
 
+# Minutes budget (private repo): macOS minutes count 10x Linux minutes.
+# - Pull requests and pushes to main: Linux only (Python 3.9 and 3.12).
+# - macOS (incl. the real /bin/bash 3.2) only when started by hand: Actions tab -> CI -> Run workflow.
+#   The owner's local runs before every push are on macOS, so they cover it day to day.
 on:
-  # Branch pushes are covered by their pull request; only main gets its own push run.
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+    inputs:
+      macos:
+        description: "Also run the macOS jobs (10x minutes)"
+        type: boolean
+        default: true
 
 permissions:
   contents: read
 
+# A new push to the same PR cancels the run still going for the old one.
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  test:
-    name: ${{ matrix.os }} / py${{ matrix.python-version }}
-    runs-on: ${{ matrix.os }}
+  linux:
+    name: ubuntu-24.04 / py${{ matrix.python-version }}
+    # ubuntu-24.04, not ubuntu-latest: setup-python has no Python 3.9 build for Ubuntu 26.04,
+    # and 3.9 is the minimum we support (42 machines).
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        # ubuntu-24.04, not ubuntu-latest: setup-python has no Python 3.9 build for Ubuntu 26.04,
-        # and 3.9 is the minimum we support (42 machines).
-        os: [ubuntu-24.04, macos-latest]
         python-version: ["3.9", "3.12"]
     steps:
       - uses: actions/checkout@v7
@@ -27,8 +41,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
 
-      - name: Install zsh (Ubuntu)
-        if: runner.os == 'Linux'
+      - name: Install zsh
         run: |
           sudo apt-get update
           sudo apt-get install -y zsh
@@ -42,16 +55,34 @@ jobs:
       - name: Run tests
         run: python3 -m pytest -q
 
+  macos:
+    name: macos-latest / py3.12
+    if: github.event_name == 'workflow_dispatch' && inputs.macos
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install package with dev extras
+        run: |
+          python3 -m pip install --upgrade pip
+          python3 -m pip install -e '.[dev]'
+
+      - name: Run tests
+        run: python3 -m pytest -q
+
       # The real macOS /bin/bash is 3.2: the bash hook must work there. No exit-5 tolerance:
       # if no test runs, this step fails.
-      - name: Bash hook tests on /bin/bash 3.2 (macOS)
-        if: runner.os == 'macOS'
+      - name: Bash hook tests on /bin/bash 3.2
         env:
           GOBLIN_TEST_BASH: /bin/bash
         run: python3 -m pytest -q tests/test_words_bash.py tests/test_hook_bash.py tests/test_cli_init_bash.py
 
-      - name: Bash end-to-end tests on /bin/bash 3.2 (macOS)
-        if: runner.os == 'macOS'
+      - name: Bash end-to-end tests on /bin/bash 3.2
         env:
           GOBLIN_TEST_BASH: /bin/bash
         run: python3 -m pytest -q tests/test_r5_e2e.py -k bash

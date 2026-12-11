@@ -36,6 +36,18 @@ def test_ci_workflow_details():
     assert "GOBLIN_TIMING=" not in t and "GOBLIN_TIMING:" not in t
 
 
+def test_ci_macos_only_on_demand():
+    """macOS minutes cost 10x: PRs and main pushes run Linux only; macOS only via workflow_dispatch."""
+    t = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
+    assert "workflow_dispatch:" in t
+    mac = t[t.index("\n  macos:"):]
+    ifs = [l.strip() for l in mac.split("steps:")[0].splitlines() if l.strip().startswith("if:")]
+    assert ifs == ["if: github.event_name == 'workflow_dispatch' && inputs.macos"], ifs
+    linux = t[t.index("\n  linux:"):t.index("\n  macos:")]
+    assert "runs-on: ubuntu-24.04" in linux and "macos" not in linux
+    assert "cancel-in-progress: true" in t
+
+
 @needs_zsh
 def test_stub_argv_never_has_full_command_line(tmp_path):
     with Session(tmp_path) as s:
