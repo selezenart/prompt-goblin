@@ -30,7 +30,7 @@ Deliberate break from ICM layout: product code lives at the repo root, not in `0
 
 - 00_brief: SOW rev. 2.3 approved by owner, 2026-12-11 (rev. 2.2: 2026-12-09).
 - 01_architecture: approved 2026-12-09 (`01_architecture/output/check.md` = pass).
-- 02_build: rounds 1-3 and 5-9 merged to `main` (#1, #3, #4, #5, #6, #7, #8). Round 4 (T08 timing gate) deferred by owner 2026-12-10. Round 10 (T23: re-loading the rc file stacks faces) on `build/round-10`. Planned, design first, need owner answers: T22 (goblin looks toward the garden plant), T24 (pixel goblin web demo; spec `00_brief/design-goblin.md`). Integration with commit-garden: code compatible (checks 1-7 pass), check 8 fails because the commit-garden SOW's event-log text lags §6 (T25, owner) — `04_test/output/integration-commit-garden.md`. T21 (owner's manual matrix); T02 and T08 wait for the owner on a 42 machine. Known broken link: `docs/goblin.gif`.
+- 02_build: rounds 1-3 and 5-10 merged to `main` (#1, #3-#9). Round 4 (T08 timing gate) deferred by owner 2026-12-10. Round 11 (v1.1: T22a, T22c, T22d, T22e, T24a) on `build/round-11`: reviewed (2 fix rounds, APPROVED) + tested: pass. Next: round 12 = T22f (wire the glance), demo repo + T24c/T24d; commit-garden writes `garden` events on its branch `feature/v1.1-garden-events` (T22b, T25 done there; integration 8/8). Owner: campfire SOW §6 copy, T21, T02/T08 on a 42 machine. Later: T26. Known broken link: `docs/goblin.gif`.
 
 ## The one rule
 

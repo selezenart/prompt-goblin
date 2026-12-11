@@ -81,7 +81,9 @@ def read_garden(path, cursor, seen_ts=None):
     (state["garden_seen_ts"], a float epoch = time.time() when cmd_prompt last took a glance
     event) the new file is read from its start (last 8 KB) and events with ts <= seen_ts are
     skipped, so an event written around a trim is not lost and none replays; without
-    `seen_ts` the cursor just jumps to the end. A missing file gives (None, None).
+    `seen_ts` the cursor just jumps to the end. `seen_ts <= 0` means no history: jump to the
+    end too. On a trim re-read, events more than 24 h older than the new file's mtime are
+    dropped, so an old event never replays. A missing file gives (None, None).
     """
     try:
         s = os.stat(path)

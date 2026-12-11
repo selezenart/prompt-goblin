@@ -66,7 +66,7 @@ not allowed on the hot path).
 
 Rules:
 - `locate(tty, foreground=True) -> {"x","y","w","h","method"}` or `{"method": null, "reason": "<wayland|wsl|ssh|tmux|terminal|no-consent|denied|error|no-tool>"}`.
-  A bad tty (no `ttykey`, or starting with `-`) → `error`. Unknown `TERM_PROGRAM` on macOS → `terminal`, no osascript.
+  A bad tty (no `ttykey`: not under `/dev/`) → `error`. Unknown `TERM_PROGRAM` on macOS → `terminal`, no osascript.
 - Skip conditions, checked first, no subprocess: `SSH_CONNECTION`/`SSH_TTY` → ssh; `TMUX`/`STY` → tmux;
   `WSL_DISTRO_NAME` set → wsl; `WAYLAND_DISPLAY` set or `XDG_SESSION_TYPE=wayland` → wayland (even with
   XWayland's `DISPLAY`, a native terminal is invisible to X tools); no `DISPLAY` on Linux → no-display.
@@ -82,7 +82,7 @@ Rules:
   only if the current `TERM_PROGRAM` has `"ok"`; otherwise `reason: no-consent` (normal 60 s TTL, so it
   retries once consent exists; doctor tells the user to run `goblin doctor`). Only a real -1743 gives
   `reason: denied`, cached 24 h.
-- **Cache:** `<state_dir>/win/<ttykey>.json` (folder 0700, file 0600, atomic), `ttykey` = tty path
+- **Cache:** `<state_dir>/win/tty-<ttykey>.json` (folder 0700, file 0600, atomic), `ttykey` = tty path
   without `/dev/`, `/` → `-` (`ttys003`, `pts-4`). Content: `{"v":1,"ts":…,"x","y","w","h","method","reason"}` (no `consent` field; `ts` = epoch s).
 - **When `record` refreshes it:** `garden_glance` is on, `--tty` was given, state.json shows a garden
   event in the last 7 days (`garden_seen_ts`, read only; `record` still never writes state.json), and

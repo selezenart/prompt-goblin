@@ -48,3 +48,67 @@ What is fine: `glance.py` imports only `os`/`json`, and the unchanged-file case 
 - `mood.glance_display(display, change, side) -> (key, consumed)`. Keys exist in `faces.FACES`.
 - `glance.side_for(win, gx, gy, plant_side)`: `win` is the dict from `winpos.read_cache(tty)` (finding 2: no age check).
 - `winpos.refresh_if_due(tty, cfg_dict, st_dict)` and `winpos.locate(tty, foreground=True)`. Both never raise.
+
+## Re-review (fix round 1)
+
+Commit b720f16, checked with `git diff HEAD~1 HEAD` and `git diff origin/main...HEAD`. Targeted tests in the foreground (`test_glance, test_winpos, test_r11_extra, test_state, test_hotpath, test_export_moods`): 186 passed. The test_r11_extra conflicts from the notes are resolved (the hang test now monkeypatches `FOREGROUND_MAC_TIMEOUT`, not weakened).
+
+**Verdict: CHANGES NEEDED** (0 blocker, 2 should-fix, 4 nit open)
+
+### Status of round-11 findings
+
+| # | Sev | Status | Note |
+|---|---|---|---|
+| 1 | blocker | fixed | `win/consent.json` keyed by TERM_PROGRAM (`winpos.py:185-212`), set only by a successful foreground osascript, cleared per app on a foreground -1743. Background checks the current `prog` (`:243`). Tests cover same tty/other app and other tty/same app. |
+| 2 | should-fix | fixed | `side_for(..., now=None)` returns the default for missing or >24 h `ts`; stale-cache test added. See new nit N3 (future ts). |
+| 3 | should-fix | fixed | `FOREGROUND_MAC_TIMEOUT = 60.0` for foreground macOS only; background and Linux keep 2 s. |
+| 4 | should-fix | fixed | `encoding="utf-8", errors="replace"`; invalid-UTF-8 xwininfo test added. |
+| 5 | should-fix | fixed | `change` restricted to grow/wilt/replant (unknown is dropped, stricter than suggested, fine); `ts` ≤40 printable ASCII; mirrored in `state.load_state`. |
+| 6 | should-fix | fixed | One extra byte read at `start-1`; first line kept when it is `\n`. Logic and returned cursor checked. |
+| 7 | should-fix | fixed | T22c/T22d/T22e/T24a notes present. |
+| 8 | nit | fixed in code | New `no-consent` reason with 60 s TTL. Design A.2 not updated (see N2). |
+| 9 | nit | fixed | `locate()` returns `error` for an invalid tty (see N4). |
+| 10 | nit | fixed | ISO branch of `_to_epoch` dropped; float-epoch contract documented in `state.py` and the glance docstring. |
+| 11 | nit | fixed, with a new issue | Trim re-read via `seen_ts` implemented; see N1. |
+| 12 | nit | open | `tests/test_export_moods.py` unchanged; the classify-branch set is still only checked through commands. |
+| 13 | nit | partly fixed | Rev. 2.3 entry moved to the top, blockquote joined. Still open: `00_brief/SOW.md:5` ("prompt-goblin is the one that writes events") and `:258` ("garden glyph in the prompt") contradict v1.1; `AGENTS.md:31` still says SOW rev. 2.2. |
+
+### New findings (most severe first)
+
+- **N1 should-fix** `src/prompt_goblin/glance.py:96-98` and `:131-134`: after a trim, old garden events replay when `seen_ts` is the default `0.0`.
+  - `DEFAULT_STATE["garden_seen_ts"]` is `0.0`, a valid number, so the re-read branch runs and accepts every event in the new file's last 8 KB with any `ts` > 1970. A user who never took a glance (e.g. events that were all before the first-run jump to end) gets a glance from a days-old event after the next trim. Reproduced: a `wilt` event dated 10 days ago, cursor past it, then `os.replace` with a tail that still holds it → `read_garden(p, cur, 0.0)` returns that `wilt`.
+  - The same happens with any old `seen_ts` when the trimmed tail holds events that the cursor already passed but that were never "taken" (e.g. while `garden_glance` was off), so the re-read accepts events of any age.
+  - Fix: treat `seen_ts <= 0` as "no seen_ts" (jump to end), and also drop re-read events older than a bound (e.g. older than the old file's last read; simplest: `t < now - SOME_WINDOW` such as 1 h, since trims happen right after a write). Add a test: default `0.0` plus trim does not replay an event the cursor already passed.
+- **N2 should-fix** `01_architecture/output/design-v1.1.md:71-80`, `:95`, `:105`: the design still describes the old behaviour that T22f and T25 will build from.
+  - A.2 says consent is recorded in the per-tty cache (`"consent": "ok"`, cache content lists `consent`), a 2 s total timeout for every subprocess, and no `no-consent` reason. A.3 has `read_garden(path, cursor)` without `seen_ts` and `side_for` without `now`. Only the implementer notes record the change.
+  - Fix (architect): update A.2 (per-app `win/consent.json`, foreground macOS 60 s, reasons `no-consent` 60 s / `denied` 24 h, cache without `consent`) and A.3 (`seen_ts`, `now`, `change` whitelist, `ts` bounds).
+- **N3 nit** `src/prompt_goblin/glance.py:150`: a window `ts` in the future is accepted forever (`now - wts` negative). `winpos._fresh` already rejects ages below -5 s; use the same bound here (`not (-5 <= now - wts <= _DAY)`).
+- **N4 nit** `src/prompt_goblin/winpos.py:303`: `str(tty).startswith("-")` is dead code, since `ttykey` already requires `^/dev/`. Separately, a tty `/dev/consent` gives ttykey `consent`, so its cache file is `win/consent.json` and `_write_cache` would overwrite the consent file (it can only remove consent, never grant it). Keep the consent file outside the ttykey namespace, e.g. `<state_dir>/win-consent.json` or a name with a character `_TTY_RE` cannot produce, and drop the dead check.
+
+## Re-review (fix round 2)
+
+Commit b404f96, checked with `git diff HEAD~1 HEAD`. Targeted tests in the foreground (`test_glance, test_winpos, test_r11_extra, test_export_moods, test_hotpath`): 177 passed.
+
+**Verdict: APPROVED** (0 blocker, 0 should-fix, 3 nit open)
+
+### Status of open findings
+
+| # | Sev | Status | Note |
+|---|---|---|---|
+| N1 | should-fix | fixed | `glance.py:96-97` treats `seen_ts <= 0` as no history (jump to end); `:102,135` drops re-read events older than `st_mtime - 24 h`. Tests cover default `0.0`, an old event with an old `seen_ts`, and a recent event that is still read. |
+| N2 | should-fix | fixed | Design A.2/A.3/A.4/A.6 now describe per-app `win/consent.json`, the 60 s foreground timeout, `no-consent`, `seen_ts`, `now`, the `change` whitelist and `ts` bounds. Two small leftovers, see R2-1 and R2-2. |
+| N3 | nit | fixed | `glance.py:152` accepts `-300 <= now - ts <= 24 h`; future-ts test added. |
+| N4 | nit | fixed | tty caches are `win/tty-<key>.json` (`winpos.py:158`), so `/dev/consent` cannot reach `win/consent.json` (test added); dead `-` check removed. |
+| #12 | nit | fixed | `test_grid_classify_results_equal_all_branches` checks that the grid hits all 5 classify branches. |
+| #13 | nit | fixed | SOW `:5` and `:258` match v1.1; AGENTS.md says rev. 2.3. |
+
+### Judgement on the two choices you asked about
+
+- **300 s future allowance (N3).** Acceptable. The window cache is written and read by the same host, so the only skew is a clock step (NTP, sleep/wake). 300 s tolerates that, and a bad future `ts` only picks the wrong side for one glance. It is looser than `winpos._fresh` (-5 s), but the two checks protect different things (refresh vs use), so no change is needed.
+- **Trim re-read floor = file mtime - 24 h (N1).** Acceptable. The trim rewrites the file, so its mtime is the trim time or later. Later appends only move the floor forward, which drops more, never less. Any replay is bounded to 24 h, the same window `side_for` uses. Leftover, not a finding: an event the cursor passed while `garden_glance` was off, but newer than `seen_ts` and less than 24 h old, can still show once after a trim. The effect is cosmetic and bounded.
+
+### New findings (nits only)
+
+- **R2-1 nit** `01_architecture/output/design-v1.1.md` A.2 "Cache:" line still says `<state_dir>/win/<ttykey>.json`; the code now writes `win/tty-<ttykey>.json` (`winpos.py:158`). Fix: change the path and add that the `tty-` prefix keeps tty caches apart from `win/consent.json`.
+- **R2-2 nit** `01_architecture/output/design-v1.1.md` A.2 "A bad tty (no `ttykey`, or starting with `-`)": the `-` check was removed as dead code. Fix: "A bad tty (no `ttykey`) → `error`".
+- **R2-3 nit** `src/prompt_goblin/glance.py:78-84`: the `read_garden` docstring does not mention the `seen_ts <= 0` rule or the 24 h mtime floor (only design A.3 does). Fix: add one sentence.
