@@ -199,44 +199,93 @@ All acceptance commands assume that venv is active.
 
 ## Milestone 5 (v1.1): goblin and commit-garden
 
-### T22 Goblin looks toward the plant and reacts (M, needs-owner: yes, design first)
-- Requested by the owner 2026-12-11. Not part of v1; starts after round 9 is merged and the architect has a design.
-- Design basis: `00_brief/design-goblin.md` ("Goblin ↔ garden link": a commit in the goblin's terminal grows the plant, which sways for 350 ms; the pixel sprite from T24 is the one that turns).
-- Goal: a short goblin animation in which the face turns toward the commit-garden plant widget and shows an emotion about it (e.g. glances at the plant after a commit, beams when the plant grows, worries when it wilts).
-- Builds on SOW §5.6/§6 v1.1: commit-garden may write `garden` events (`stage`, `health` 0..1) to the shared log; the goblin reads them. Today commit-garden only reads the log, so this needs a matching change on the garden side (its own SOW and owner).
-- Open questions for the architect (answer before any code):
-  1. "Toward the plant": the prompt cannot know where the widget is on screen. Fixed side (eyes shift right, e.g. `(o . o)` → `( o .o)`), or a config option `plant_side = left|right`?
-  2. Animation in a prompt: a few frames via zsh `zle reset-prompt` on a timer (zsh only; bash shows the last frame), or a single "glance" face for one prompt? Must keep the hot-path and 50 ms budget, and must not fight live sleep's `TMOUT`/`TRAPALRM`.
-  3. Triggers and emotions: which garden events (grow, new stage, wilt, health drop) map to which faces; how long the reaction lasts; does it override sad/panic (Q3 precedence)?
-  4. Who writes `garden` events and how often (commit-garden on stage/health change only), and the contract bump: new event name under `v:1` is allowed by §6 (readers skip unknown events).
-- Owner answers (2026-12-11):
-  - Animation: **one glance face** for a single prompt after a garden event (same in zsh and bash, nothing extra on the hot path). No timer frames.
-  - Direction: **"find a way"**: the goblin should look toward where the widget really is, not a fixed side. The owner will make any change commit-garden needs.
-- Direction design (architect to confirm or replace):
-  - commit-garden includes its widget's on-screen centre in the `garden` event, e.g. `data: {stage, health, x, y, screen}` (screen coordinates in points, plus a display id). This is the commit-garden change the owner offered; write it up as a short request for that repo.
-  - The goblin needs its own terminal window's position. Candidates, all off the hot path (only when a `garden` event arrives, result cached per shell): the xterm window-position query `CSI 13 t` (answered by xterm, iTerm2, kitty, WezTerm; not by every terminal), `osascript` for Terminal.app/iTerm2 on macOS, `xdotool getactivewindow getwindowgeometry` on X11. Not available on Wayland or WSL → fall back.
-  - Compare the two centres → look left, right, up or down; when the position is unknown, fall back to a `plant_side` setting (default right). `goblin doctor` reports which method is used.
-  - The glance faces are new entries in `faces.py` (e.g. right `( o .o)`, left `(o. o )`), plus the emotion from the event (grow → happy, wilt → sad).
-- Owns (tentative): `src/prompt_goblin/faces.py`, `mood.py`, `hooks/zsh.sh`, `hooks/bash.sh`, `config.py` (`plant_side`), new tests; the commit-garden side (`x`, `y`, `screen` in `garden` events) is a separate task in that repo.
-- Depends on: round 9 merged; SOW §6 synced into the commit-garden SOW; owner answers to the open questions.
-- Acceptance: defined by the architect with the design.
+Design: `design-v1.1.md` (sections A = T22, B = T24). Owner answers of 2026-12-11 are folded in there.
+Open owner decisions: D1 (§6 `garden` row, SOW rev. 2.3), D2 (terminal stays text-only), D3 (demo repo).
+Common rule for the demo repo tasks: work only in the demo repo checkout the owner names; never write
+to commit-garden.
 
-### T24 Pixel goblin and web demo, following the design reference (M, needs-owner: yes, design first)
-- Requested by the owner 2026-12-11: "follow the design made earlier". Spec: `00_brief/design-goblin.md` (exact palette, fonts, 16x16 sprite rects per mood, prompt format, demo commands), copied from the owner's "Small Useless Friends" design page (claude.ai artifact of 2026-12-09). Screenshot: `00_brief/design-reference.png`. The spec wins over this summary.
-- What the reference shows:
-  - Left panel: a pixel-art goblin. Light-green square head with a brighter top band, two ears sticking out sideways, two dark square eyes, a small dark mouth, a darker green chin line, and a purple body below. Flat colours, no outlines, on a dark purple-grey panel.
-  - Right panel: a dark terminal. Muted light text `welcome. type "help". the goblin is listening.`, then a yellow-green prompt `goblin@shell (o . o) $` that carries the current mood face.
-  - Monospace font, rounded card around both panels.
-- Goal: an interactive browser demo of the goblin in that look: a fake shell (`help`, `pet`, `feed`, `sleep`, a failing command, a commit) where the prompt face and the pixel goblin change with the same mood rules as the CLI (SOW §4 faces table; one sprite per mood: ok, happy, love, sad, panic, sleepy, snort).
-- Uses: the itch.io page the owner may publish, and the README GIF (`docs/goblin.gif`, T18) can be recorded from it. The pixel goblin is also the base for T22 (it can turn toward the plant).
-- Open questions for the architect / owner:
-  1. Answered 2026-12-11: a **separate itch.io repo** (static HTML/CSS/JS, no build step, no network).
-  2. Answered 2026-12-11: **generate the mood rules from Python**: a script in this repo's `_tools/` exports faces and mood rules from `faces.py`/`mood.py` to a small JSON file that the demo repo copies in; a test here checks the export matches the Python code.
-  3. Sprites: the design already defines them as 16x16 SVG rects per mood (`design-goblin.md`); keep SVG, add the missing `snort` sprite in the same style.
-  4. Should the real terminal ever show the pixel goblin (e.g. `goblin status` with half-block characters), or stay text-only?
-- Owns (tentative): in this repo only `_tools/export_moods.py` and its test; the demo itself lives in the new itch.io repo (to be created by the owner, or by Claude with the owner's OK). No change to the CLI hot path.
-- Depends on: round 9 merged; owner answers. parallel: yes (independent of T23).
-- Acceptance: defined with the design; at least a side-by-side check against `00_brief/design-reference.png`, keyboard-only use, and the mood sequence from AC1/AC2 reproduced in the demo.
+### T22a Contract text: `garden` row, SOW rev. 2.3 (S, needs-owner: yes, all three SOWs)
+- Goal: update the §6 `garden` row in this SOW to design-v1.1 A.1 (`stage`, `health`, `change`, `x`, `y`, `screen`) as rev. 2.3, and copy §6 word for word into the commit-garden and campfire SOWs (do it together with T25).
+- Owns: `00_brief/SOW.md` (owner edits); the other two SOWs are the owner's.
+- Depends on: owner decision D1. parallel: yes
+- Acceptance: `python3 -I _tools/integration_commit_garden.py` check 8 passes; the `garden` row is identical in all three SOWs.
+
+### T22b commit-garden writes `garden` events (M, needs-owner: yes, other repo)
+- Goal: the request block in design-v1.1 A.1, pasted by the owner as a task in commit-garden and built there.
+- Owns: commit-garden only (not this repo).
+- Depends on: T22a. parallel: yes
+- Acceptance: that repo's tests from the request item 5; a commit counted by the widget appends one valid `garden` line with `x`/`y` on macOS/X11.
+
+### T22c Glance faces and display rule (S)
+- Goal: six `glance_*` entries in `faces.FACES` (design-v1.1 A.5 table); `mood.GLANCE_OVER` and `mood.glance_display(display, change, side)`; `step` unchanged.
+- Owns: `src/prompt_goblin/faces.py`, `src/prompt_goblin/mood.py`, new `tests/test_glance_faces.py`.
+- Depends on: none. parallel: yes
+- Acceptance: `python3 -m pytest tests/test_glance_faces.py tests/test_faces.py tests/test_mood.py -q`
+
+### T22d Garden tail reader, direction rule, config and state keys (M)
+- Goal: new `src/prompt_goblin/glance.py` (imports `os`, `json` only): `read_garden(path, cursor)` and `side_for(win, gx, gy, plant_side)` per A.3/A.4; `state.DEFAULT_CONFIG` + `config.py` gain `plant_side` (left|right, default right) and `garden_glance` (default true); `DEFAULT_STATE`/`load_state` gain `garden_cursor`, `glance`, `garden_seen_ts`, validated, with old state files still loading.
+- Owns: new `src/prompt_goblin/glance.py`, `src/prompt_goblin/state.py`, `src/prompt_goblin/config.py`, new `tests/test_glance.py`.
+- Depends on: none. parallel: yes
+- Acceptance: `python3 -m pytest tests/test_glance.py tests/test_state.py tests/test_config.py -q`; the unchanged-file case never calls `open`.
+
+### T22e Window locator (M)
+- Goal: new `src/prompt_goblin/winpos.py` per A.2: skip conditions, osascript (Terminal.app, iTerm2; tty only as an argv argument), X11 (`$WINDOWID` or the active window; xdotool, else xprop + xwininfo), pure parsers, 2 s timeout, cache `<state_dir>/win/<ttykey>.json` (0700/0600, atomic) with TTL 60 s / denied 24 h / consent flag; `refresh_if_due(tty, cfg, st)` for `record`, `locate(tty, foreground=True)` for `doctor`.
+- Owns: new `src/prompt_goblin/winpos.py`, new `tests/test_winpos.py`.
+- Depends on: none. parallel: yes
+- Acceptance: `python3 -m pytest tests/test_winpos.py -q` with stub binaries only (no real osascript/X in tests); background mode never runs osascript without the consent flag.
+
+### T22f Wire the glance: prompt, record, doctor, hooks, README (M)
+- Goal: `--tty` flag for `prompt` and `record` (hand parser); `cmd_prompt` reads garden events (only when `garden_glance`, real commands only), applies `glance_display` + `side_for` with the cached window, saves cursor/pending/`garden_seen_ts`; `record` calls `winpos.refresh_if_due`; `doctor` prints the `garden`, `window`, `direction` lines (A.6); zsh passes `--tty "$TTY"`, bash computes `__goblin_tty` once at load; README section "Garden glance" (privacy line, `plant_side`, Wayland/WSL/ssh/tmux fall back, run `goblin doctor` once on macOS).
+- Owns: `src/prompt_goblin/cli.py`, `src/prompt_goblin/hooks/zsh.sh`, `src/prompt_goblin/hooks/bash.sh`, `tests/test_hotpath.py`, `README.md`, new `tests/test_r11_glance_e2e.py`.
+- Depends on: T22c, T22d, T22e (T23 merged).
+- Acceptance: `python3 -m pytest tests/test_r11_glance_e2e.py tests/test_hotpath.py tests/test_status_doctor.py -q`, then the full suite; the A.8 e2e cases pass in zsh and bash; `ps` still shows no command arguments.
+
+### T22g Manual glance check (S, needs-owner: yes)
+- Goal: with the real commit-garden (T22b): macOS Terminal.app and iTerm2 (widget left, then right of the window; first `goblin doctor` and any consent dialog noted), 42 X11 (zsh, bash), one Wayland or WSL fallback cell.
+- Owns: `04_test/output/manual-glance.md`.
+- Depends on: T22b, T22f.
+- Acceptance: each cell has pass/fail and the `goblin doctor` lines; any fail becomes a finding for 02.
+
+### T24a Mood export and agreement test (S)
+- Goal: `_tools/export_moods.py` per design-v1.1 B.2, writing the committed `02_build/output/goblin-moods.js`; `tests/test_export_moods.py` (fresh export == committed file; every classify branch and display value covered; deterministic). Re-run the export when T22c lands (the test enforces it).
+- Owns: new `_tools/export_moods.py`, `02_build/output/goblin-moods.js`, new `tests/test_export_moods.py`.
+- Depends on: none. parallel: yes
+- Acceptance: `python3 -I _tools/export_moods.py && python3 -m pytest tests/test_export_moods.py -q`; `python3 -I _tools/links.py` passes.
+
+### T24b Create the demo repo (S, needs-owner: yes)
+- Goal: empty repo (name per D3) with `README.md` stub and MIT `LICENSE`; the owner gives the local path.
+- Depends on: owner decision D3. parallel: yes
+- Acceptance: the path exists and is a git repo on its own default branch.
+
+### T24c Sprites and renderer (S, demo repo)
+- Goal: `sprites.js` (design-goblin.md rects for six moods + the snort sprite of B.3), `goblin.js` (inline SVG, `crispEdges`, `role="img"` + label, `ok` fallback for unknown keys, panic shake class).
+- Owns: `sprites.js`, `goblin.js`, `tests/sprites.test.mjs`.
+- Depends on: T24b. parallel: yes (with T24d)
+- Acceptance: `node --test tests/` passes; each sprite stays in 0..15 and every mood in `goblin-moods.js` has a sprite or uses the fallback.
+
+### T24d Engine port (S, demo repo)
+- Goal: copy `goblin-moods.js` from T24a; `engine.js` ports `classify`, `badge_for`, `step`, `force` and the rm flag scan (§6.3 forms) without hard-coded faces or defaults.
+- Owns: `goblin-moods.js` (copied), `engine.js`, `tests/engine.test.mjs`.
+- Depends on: T24a, T24b. parallel: yes (with T24c)
+- Acceptance: `node --test tests/` passes every exported case and the rm-form table.
+
+### T24e Page, shell and styles (M, demo repo)
+- Goal: `index.html` (CSP, no inline script), `style.css` (palette, layout, ≤480 px stack, reduced motion), `shell.js` (commands table B.4, history, Ctrl-C, 20 s idle with live sleepy and snort, quick buttons), `fonts/` (OFL woff2 + OFL.txt).
+- Owns: `index.html`, `style.css`, `shell.js`, `fonts/`, `tests/shell.test.mjs`.
+- Depends on: T24c, T24d.
+- Acceptance: `node --test tests/` (command table, idle → snort, empty Enter no change); in a browser opened from `file://` with the network off: the AC1/AC2 sequence (`false` → sad [1], `true` ×3 → ok) and keyboard-only use work, no console errors, no horizontal scroll at 320 px.
+
+### T24f GIF mode, README, itch zip (S, demo repo)
+- Goal: `#gif` script from B.6; README (run locally, the copy-in step from T24a, the zip command, recording + ffmpeg line, font licences).
+- Owns: `shell.js` (GIF mode block only), `README.md`.
+- Depends on: T24e.
+- Acceptance: `index.html#gif` plays the B.6 sequence in about 20 s, and instantly with reduced motion; the README zip command produces a zip with `index.html` at its root.
+
+### T24g Visual check, publish, record the GIF (S, needs-owner: yes)
+- Goal: side-by-side with `00_brief/design-reference.png`; upload to itch.io; record `docs/goblin.gif` here (fixes the known broken link).
+- Owns: `docs/goblin.gif`, `04_test/output/demo-check.md`.
+- Depends on: T24f.
+- Acceptance: `python3 -I _tools/links.py` passes with no broken links; demo-check.md records pass/fail for look, keyboard, mobile and reduced motion.
 
 ---
 
@@ -253,5 +302,11 @@ All acceptance commands assume that venv is active.
 | 7 | T15 | M3 accepted |
 | 8 | T19 | — |
 | 9 | T20, T21 (owner) | M4 accepted → 03 review + 04 test |
+| 11 | T22c, T22d, T22e, T24a; owner: T22a, T24b | each task's tests green |
+| 12 | T22f; T24c, T24d (demo repo); commit-garden: T22b | v1.1 hooks green |
+| 13 | T24e; owner: T22g | 03 review + 04 test of rounds 11-13 |
+| 14 | T24f; owner: T24g | v1.1 accepted |
 
 File ownership check: `cli.py` is owned by T01 → T06 → T11 → T15 → T19, which are in different rounds. `zsh.sh` is owned by T07 → T10. `LICENSE` is owned by T01 → T09. No two tasks in the same round own the same file. T13, T14, T16 and T17 only depend on T01/T05, so they are pulled forward where they are free. Their milestone *acceptance* still happens in its milestone round.
+
+v1.1 ownership: `faces.py`/`mood.py` T22c; `state.py`/`config.py`/`glance.py` T22d; `winpos.py` T22e; `cli.py`, both hooks, `test_hotpath.py` and `README.md` T22f (round 12, alone in those files). T24a only reads `faces.py`/`mood.py`; its committed export is regenerated after T22c (the test fails until then). Demo-repo files never overlap: T24c/T24d own disjoint files; T24f touches only the GIF block of `shell.js`, after T24e.
