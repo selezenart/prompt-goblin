@@ -1,6 +1,6 @@
 # Integration: prompt-goblin -> event log -> commit-garden
 
-Generated 2026-12-11T15:09:41. Verdict: **FAIL** (7/8)
+Generated 2026-12-11T15:10:44. Verdict: **FAIL** (7/8)
 
 | # | check | result |
 |---|---|---|
@@ -23,29 +23,29 @@ Generated 2026-12-11T15:09:41. Verdict: **FAIL** (7/8)
 - override empty: garden=$TMP/home/.local/share/useless-friends/events.jsonl writer=$TMP/home/.local/share/useless-friends/events.jsonl OK
 
 ### 2. Real commits, command/mood events parsed, short hash/message/repo/day - PASS
-- lines=10 garden-parsed(commit+mood only)=5 kinds={'commit': 3, 'mood': 2}
-- commit b30ec26 msg='feat: first' repo=demo-repo day=2026-12-11 OK
-- commit 966177c msg='fix: second (ünï)' repo=demo-repo day=2026-12-11 OK
-- commit 636fd8d msg='chore: third' repo=demo-repo day=2026-12-11 OK
+- lines=10 garden-parsed(commit+mood only)=5 kinds={'mood': 2, 'commit': 3}
+- commit 14a968f msg='feat: first' repo=demo-repo day=2026-12-11 OK
+- commit 65ba328 msg='fix: second (ünï)' repo=demo-repo day=2026-12-11 OK
+- commit 1dd732a msg='chore: third' repo=demo-repo day=2026-12-11 OK
 - mood events seen by garden: ['sad', 'love']
 - command events written: 5 (garden ignores them, by design)
 - perms file/dir = ('0o600', '0o700')
 
 ### 3. Tailing + restart with saved cursor: only new events, none lost/doubled - PASS
-- poll1=3, after restart=2, extra poll=0, hashes=['5cab636', 'eb0bbdd', '1a072ab', '5c85b09', 'b0f1764']
+- poll1=3, after restart=2, extra poll=0, hashes=['55ef6d2', 'ce2eebc', '2c4b6c5', '87af66e', '867dc3d']
 
 ### 4. log_commit_messages=false -> message null, garden handles it - PASS
-- data={'repo': 'demo-repo', 'branch': 'main', 'hash': '8751145', 'message': None}; garden CommitEvent=[CommitEvent(hash='8751145', day=datetime.date(2026, 12, 11), message='', repo='demo-repo', source='events')]
+- data={'repo': 'demo-repo', 'branch': 'main', 'hash': 'ca95d31', 'message': None}; garden CommitEvent=[CommitEvent(hash='ca95d31', day=datetime.date(2026, 12, 11), message='', repo='demo-repo', source='events')]
 
 ### 5. Long/unicode commit message cut to <4096 bytes, valid UTF-8, garden parses - PASS
-- subject=6306 bytes, line=4077 bytes (+nl=4078), garden msg=3921 bytes, hash 755d414
+- subject=6306 bytes, line=4077 bytes (+nl=4078), garden msg=3921 bytes, hash d839f53
 
 ### 6. Trim (new inode): garden re-reads, model counts no commit twice - PASS
 - trims=5 (inode changes True), commits counted=400 of 400, new-flags=400, sum(day_counts)=400
 - re-read from stale cursor added 0 new (must be 0); commits lost to trim between polls=0 (accepted by contract if polled rarely)
 
 ### 7. Concurrency: writer process appends 200 commits while garden polls - PASS
-- polls=8559 lines=200 parsed=200 distinct=200 dup=0
+- polls=8639 lines=200 parsed=200 distinct=200 dup=0
 
 ### 8. Contract text diff between the two SOWs - FAIL
 - rule 'Clock' differs

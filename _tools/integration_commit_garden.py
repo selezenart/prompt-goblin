@@ -3,7 +3,7 @@
 
 Run:  .venv/bin/python -B _tools/integration_commit_garden.py [--garden DIR]
 commit-garden location: --garden, else env COMMIT_GARDEN_DIR, else <repo>/../commit-garden.
-Its python is <garden>/.venv/bin/python (must exist).
+commit-garden's reader is imported in-process from <garden>/src (read-only, no bytecode written).
 Everything happens in a temp dir (fake HOME/XDG, GIT_CEILING_DIRECTORIES), always removed at the end.
 commit-garden is only imported (read-only, no bytecode written there).
 Result: 04_test/output/integration-commit-garden.md
@@ -18,11 +18,9 @@ _ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
 _ap.add_argument("--garden", help="commit-garden checkout (default: $COMMIT_GARDEN_DIR or <repo>/../commit-garden)")
 GARDEN = os.path.abspath(_ap.parse_args().garden or os.environ.get("COMMIT_GARDEN_DIR")
                          or os.path.join(os.path.dirname(GOBLIN), "commit-garden"))
-GARDEN_PY = os.path.join(GARDEN, ".venv", "bin", "python")
-for _what, _p in (("commit-garden source", os.path.join(GARDEN, "src", "commit_garden")),
-                  ("commit-garden python", GARDEN_PY)):
+for _what, _p in (("commit-garden source", os.path.join(GARDEN, "src", "commit_garden")),):
     if not os.path.exists(_p):
-        sys.exit("error: %s not found at %s\n(use --garden DIR or COMMIT_GARDEN_DIR; expected <garden>/src/commit_garden and <garden>/.venv/bin/python)" % (_what, _p))
+        sys.exit("error: %s not found at %s\n(use --garden DIR or COMMIT_GARDEN_DIR; expected <garden>/src/commit_garden)" % (_what, _p))
 OUT = os.path.join(GOBLIN, "04_test", "output", "integration-commit-garden.md")
 GOBLIN_BIN = os.path.join(GOBLIN, ".venv", "bin", "goblin")
 sys.path.insert(0, os.path.join(GARDEN, "src"))

@@ -27,3 +27,24 @@ Tests: `tests/test_r10_reload.py` 4 passed; red proven (see below). Full suite n
 ## Not covered (no finding)
 
 - A theme that rebuilds RPROMPT from scratch in its own precmd (p10k and similar) is already documented as `GOBLIN_PLACEMENT=none` territory. T23 does not change this.
+
+## Re-review (fix round 1)
+
+Verdict: **APPROVED** (0 blockers, 0 should-fix, 1 new nit)
+
+Checked `git diff HEAD~1 HEAD` (753ca4b) and `git diff origin/main...HEAD`. Product code (`zsh.sh`, `tests/test_r10_reload.py`) is unchanged since round 10. The large line count on `_tools/integration_commit_garden.py` comes from re-indenting the body under `try:`. With `--ignore-all-space` the real change is 36+/12-.
+
+Runs: `tests/test_r10_reload.py`: 4 passed. `_tools/integration_commit_garden.py`: checks 1-7 PASS, 8 FAIL (expected, T25), rc=1. No `goblin-garden-it-*` dir was left in the temp dir. `../commit-garden` stayed clean. `git grep artemselezen HEAD`: no hits. Side effect: the run regenerated `04_test/output/integration-commit-garden.md` with a new timestamp and new hashes, so that file is now modified in the working tree. I did not revert it.
+
+| # | sev | status | evidence |
+|---|---|---|---|
+| 1 | should-fix | **fixed** | `_tools/integration_commit_garden.py:16-26`: the home path is gone. Lookup order is `--garden`, then `COMMIT_GARDEN_DIR`, then `<repo>/../commit-garden`. The script exits with a clear message if `src/commit_garden` is missing. |
+| 2 | should-fix | **fixed** | `AGENTS.md:33` now says checks 1-7 pass and check 8 fails because of SOW lag (T25, owner). T25 was added in `tasks.md` and lists the missing items. |
+| 3 | should-fix | **fixed** | `02_build/output/T23.md` was added: cause (zsh only), fix, red evidence, results. |
+| 4 | nit | **fixed** | The T23 cause text in `tasks.md` now says zsh only, bash guarded by `bash.sh:8-9`, and gives the after-fix line refs `zsh.sh:55-56`/`:13`. "Same for the bash side" was removed. |
+| 5 | nit | **fixed** | The whole run is inside `try: ... finally: shutil.rmtree(TMP)` (`:32`, `:377-378`). |
+| 6 | nit | **fixed** | `home=home` (`:133`). `_read_text` and `with open` are used for file reads (`:107-109`, `:224`, `:329`). The writers have a 60 s deadline with `wait(timeout)` and are killed on timeout (`:311-318`). Writer stdout now goes to `DEVNULL`, which also avoids a pipe-full stall. |
+
+### New finding
+
+7. **nit** `_tools/integration_commit_garden.py:21-23` and docstring line 6: the script requires `<garden>/.venv/bin/python` to exist, but `GARDEN_PY` is never used anywhere else. commit-garden is imported in-process via `sys.path`. As a result, a checkout without a venv is rejected for no reason. Fix: drop the `GARDEN_PY` check and the "(must exist)" line, or actually use that interpreter.

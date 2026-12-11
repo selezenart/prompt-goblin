@@ -1,1 +1,1 @@
-fail: round 10 CHANGES NEEDED: 0 blockers, 3 should-fix (hard-coded home path in _tools/integration_commit_garden.py:14, AGENTS.md hides integration FAIL 7/8, missing 02_build/output/T23.md), 3 nits. T23 zsh fix itself is correct. See review.md.
+pass: round 10 re-review (fix round 1) APPROVED: all 3 should-fix and 3 nits fixed; 1 new nit (unused GARDEN_PY precondition). See review.md.
