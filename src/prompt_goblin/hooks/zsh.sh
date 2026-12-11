@@ -118,8 +118,8 @@ __goblin_why=
 # (marker + same value + our function body) are ours, not the user's: drop them, then decide anew.
 # A `trap ... ALRM` the user added in between replaced our TRAPALRM: our TMOUT is still ours, so
 # drop it and let the probe find the user's trap (off:user-alrm-trap, not off:user-tmout).
-if [[ -n ${__goblin_tmout_ours:-} ]] && (( ${+TMOUT} )) && [[ $TMOUT == $__goblin_tmout_ours ]]; then
-  unset TMOUT
+if [[ -n ${__goblin_tmout_ours:-} ]]; then
+  if (( ${+TMOUT} )) && [[ $TMOUT == $__goblin_tmout_ours ]]; then unset TMOUT; fi
   if (( ${+functions[TRAPALRM]} )) && [[ ${functions[TRAPALRM]} == *__goblin_asleep* ]]; then unfunction TRAPALRM 2>/dev/null; fi
 fi
 __goblin_tmout_ours=

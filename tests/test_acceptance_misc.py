@@ -3,7 +3,9 @@
 AC7: run a few prompts, delete state.json, config.cache.json and events.jsonl, run again: nothing on
 stderr, all three files are back, and the event log is mode 0600.
 
-AC8: an interactive pty shell runs `sh -c 'sleep 3; :' s3cr3t-arg` (plain `sleep 3 s3cr3t-arg` is an error on macOS, so the word is sh's $0; same ps visibility) while a thread samples `ps -eo args` every 50 ms
+AC8: an interactive pty shell runs `sh -c 'sleep 3; :' s3cr3t-arg` (plain `sleep 3 s3cr3t-arg` is
+an error on macOS, so the word is sh's $0; same ps visibility) while a thread samples
+`ps -eo args` every 50 ms
 (during and after). No line that mentions goblin may contain the secret word. Without a live goblin
 process this test could not fail ("no goblin process is alive during sleep 3"), so goblin is put on
 PATH as a slow wrapper (`sh` script that sleeps 0.6 s, then execs the real CLI). Its ps line is
@@ -11,7 +13,7 @@ PATH as a slow wrapper (`sh` script that sleeps 0.6 s, then execs the real CLI).
 test asserts that the sampler saw such lines (and the secret-bearing `sleep` line itself, to prove the
 sampler can see the word at all). Failure was shown by putting the word on goblin's argv.
 
-Rules kept: CLI from sys.executable's bin dir (missing = failure); HOME, ZDOTDIR, XDG_*, cwd and the
+Rules kept: CLI via goblin_bin.GOBLIN (missing = failure); HOME, ZDOTDIR, XDG_*, cwd and the
 event log live in tmp_path; git cannot climb out of it. Bash runs also against /bin/bash when it is a
 different file; GOBLIN_TEST_BASH (if set) replaces the PATH bash and is the only bash run.
 """
@@ -21,27 +23,24 @@ import os
 import shutil
 import stat
 import subprocess
-import sys
 import threading
 import time
 from pathlib import Path
 
 import pytest
 
+from goblin_bin import GOBLIN, bash_bins
 from shellpty import Session
 
-PY = Path(sys.executable)
-REAL = PY.parent / "goblin"
-assert REAL.exists(), "goblin console script missing next to %s: run `pip install -e .`" % sys.executable
+REAL = GOBLIN
 
 SECRET = "s3cr3t-arg"
 
 _SHELLS = [pytest.param("zsh", None, id="zsh",
                         marks=pytest.mark.skipif(shutil.which("zsh") is None, reason="zsh not installed")),
            pytest.param("bash", None, id="bash")]
-if not os.environ.get("GOBLIN_TEST_BASH") and Path("/bin/bash").exists() \
-        and os.path.realpath("/bin/bash") != os.path.realpath(shutil.which("bash") or ""):
-    _SHELLS.append(pytest.param("bash", "/bin/bash", id="bash-/bin/bash"))
+_SHELLS += [pytest.param("bash", b, id="bash" if b is None else "bash-/bin/bash")
+            for b in bash_bins()[1:]]
 SHELLS = pytest.mark.parametrize("shell,bashbin", _SHELLS)
 
 

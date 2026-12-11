@@ -54,3 +54,14 @@ def test_missing_state_parents_are_created_0700_existing_untouched(tmp_path):
     assert mode(state) == 0o700
     assert mode(state / "prompt-goblin") == 0o700
     assert mode(existing) == 0o755
+
+
+def test_user_tmout_between_loads_is_not_swallowed_by_our_trap(tmp_path):
+    with Session(tmp_path, idle_s=IDLE, rc_extra="TMOUT=600\n" + RELOAD) as s:
+        out = s.run("print -r -- LS=$GOBLIN_LIVE_SLEEP T=$TMOUT F=${+functions[TRAPALRM]}")
+        assert "LS=off:user-tmout" in out and "T=600" in out and "F=0" in out
+
+
+def test_unset_tmout_between_loads_leaves_no_stale_trap(tmp_path):
+    with Session(tmp_path, idle_s=IDLE, rc_extra="unset TMOUT\n" + RELOAD) as s:
+        assert "LS=on" in s.run("print -r -- LS=$GOBLIN_LIVE_SLEEP")

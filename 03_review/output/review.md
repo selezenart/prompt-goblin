@@ -1,35 +1,33 @@
-# Review: build round 8, fix round 2 (T19)
+# Review: build round 9 (T20 and carry-over nits)
 
-Diff: `git diff 797304b..HEAD` (commit 5dd74d0). Notes: 02_build/output/T19.md "Fix round 2". Earlier open items: low 1 (re-source misreports), nit 2 (unused test names), nit 3 (probe read failure labelled `user-alrm-trap`).
+Diff: `git diff main...HEAD` (branch build/round-9, commit c7864b7). Task: tasks.md T20. Reference: design.md §4 and §6.1, the README "Known gaps" section.
 
-I ran `.venv/bin/python -m pytest tests/test_hook_zsh_idle.py tests/test_status_doctor.py -q`: 38 passed. The real `~/.local/state/prompt-goblin` and `~/.config/prompt-goblin` still do not exist afterwards, and `git status` is clean. I also checked one zsh behaviour by hand (zsh -f): `trap '…' ALRM` removes an existing `TRAPALRM` function.
+I ran `.venv/bin/python -m pytest -q tests/test_r9_core.py tests/test_r9_zsh.py tests/test_acceptance_misc.py`: 11 passed. Afterwards `~/.local/state/prompt-goblin` and `~/.config/prompt-goblin` still did not exist, `git status` was clean and HEAD had not moved. I also ran the zsh re-load cases by hand (`zsh -f -i` with a stub goblin, in the scratchpad).
 
-## Verdict: APPROVED
+## Verdict: CHANGES NEEDED
 
-0 blockers, 0 should-fix, 2 nits.
+0 blockers, 2 should-fix, 3 nits.
 
-## Earlier items: status
+## Findings
 
-| Item | Status |
-|---|---|
-| low 1: re-source gives `off:user-tmout` | **Fixed.** `zsh.sh:108-114`: if the marker `__goblin_tmout_ours` is set, TMOUT is set and equals it, and `TRAPALRM` exists and its body contains `__goblin_asleep`, the hook drops both and decides again. The first load sets the marker only when it installs live sleep (`zsh.sh:124`), and every load clears it first. Re-source tests (hook level and doctor in pty) pass; the note says they went red with the drop line neutralised. Re-sourcing also picks up a changed idle value. |
-| nit 2: unused `_NEED`/`pexpect`/`time` | **Fixed.** |
-| nit 3: probe read failure mislabelled | **Fixed.** A failed read now gives `off:probe-failed`, which is mapped in `_LIVE_OFF` (`cli.py:401`) and tested. |
+1. **should-fix** `src/prompt_goblin/hooks/zsh.sh:121-125`: on a re-load, our `TRAPALRM` stays in place after the user takes over `TMOUT`, and it then swallows their auto-logout. How to reproduce: load the hook (live sleep `on`, TMOUT=300), set `TMOUT=600` (for example in `.zshrc` before the `eval`), then `source ~/.zshrc`. The result is `TMOUT=600`, `GOBLIN_LIVE_SLEEP=off:user-tmout` and `${+functions[TRAPALRM]}=1`, and the function is still ours. When the user's 600 s timeout runs out, zsh calls our trap and does not log out. This matters on shared 42 machines. Line 125 then clears the marker, so a later re-load never cleans this up. The README gap at line 136 covers only a TMOUT set *after* the eval, and "put the eval last" does not help in this case. This was already true before round 9, but it is the re-load path this round changed. **Fix:** decide about our `TRAPALRM` separately from TMOUT. If the marker is set and `${functions[TRAPALRM]}` contains `__goblin_asleep`, always `unfunction` it. Drop TMOUT only when it still equals the marker. Add a test in `tests/test_r9_zsh.py`: a different TMOUT between loads leaves no `TRAPALRM`.
+   - The same root cause, after `unset TMOUT` between loads, gives `C: TMOUT unset, off:user-trapalrm, TRAPALRM=1`. Here our own leftover trap turns live sleep off and is reported as a *user* TRAPALRM. The fix above solves this too.
+   - On the question asked: TMOUT is dropped only when the marker is set (only after we installed it) and `$TMOUT` equals it exactly. So a user TMOUT is never dropped beyond the documented equal-value limit. The new case, a user `trap … ALRM` while TMOUT is still ours, drops a TMOUT the user never set, which is correct.
+
+2. **should-fix** `02_build/output/T20.md` (missing): this round has no implementer note. The 03 inputs require `../02_build/output/T*.md` for the round. The claims in the commit message and the docstring ("Failure was shown by putting the word on goblin's argv", red runs for the r9 tests, the AC8 deviation) cannot be checked against a note. **Fix:** add T20.md with what changed for each carry-over item, the red evidence for each new test, and the reason for the AC8 deviation.
+
+3. **nit** `tests/test_acceptance_misc.py:33-35,42-45` (and the docstring at line 14): the new file brings back the old `sys.executable` lookup and copies the bash-param logic, when it should use `goblin_bin.GOBLIN` / `goblin_bin.bash_bins()` like every other file changed this round. As a result, a `pip install --user` setup fails here with "goblin console script missing", which is the very carry-over item this round fixes elsewhere. The no-skip rule is kept, because it fails with an assertion. **Fix:** `from goblin_bin import GOBLIN, bash_bins` and build `_SHELLS` the same way as `test_acceptance_hooks.py:40-43`.
+
+4. **nit** `README.md:137`: the new zsh.sh lines 121-123 also drop an equal-value user TMOUT when a user `trap … ALRM` replaced our `TRAPALRM`. In that case doctor says `off:user-alrm-trap`, not `on`, and the user's auto-logout trap loses its TMOUT. **Fix:** reword it, for example "…the goblin cannot tell it from its own and drops or takes it over".
+
+5. **nit** `tests/test_acceptance_misc.py:6`: the docstring line is about 200 characters long. Wrap it like the rest of the file.
 
 ## Checks asked for
 
-- **User settings set before the first load still give the right off reason.** In that case the first load never sets the marker, so the drop branch cannot run, and the elif chain gives user-tmout, user-trapalrm or user-alrm-trap as before.
-- **User settings set between loads:**
-  - A different TMOUT fails the value match, so the result is `off:user-tmout` (tested).
-  - A user `TRAPALRM` fails the body match, so the result is off (tested).
-  - A user `trap '…' ALRM` removes our `TRAPALRM`, so the function check fails and the result is off (reason, see nit 2).
-- **Can a user ever be treated as "ours"?** Only when TMOUT is set between loads to exactly our baked value *and* our `TRAPALRM` is still in place (nit 1).
-- **NOUNSET safety:** `${__goblin_tmout_ours:-}` and `${+…}` come before any plain expansion, so the code is safe under `setopt nounset`.
-- **Nothing printed:** `unfunction` writes to `2>/dev/null` and `unset` is silent.
-- **Nothing else changed in the hook:** the only hook changes are the probe branch, the drop block, the marker reset and the marker line. `emulate -L zsh`, precmd/preexec, `$?` handling and Q1b are untouched, and all of it runs at init only.
-- **Marker leaks nothing:** it holds only the number of seconds and is not exported.
-
-## Open findings
-
-1. **nit**: `src/prompt_goblin/hooks/zsh.sh:108-109`. Suppose a user sets `TMOUT` between two loads to exactly our baked value, for example `TMOUT=600` with idle 600, while our `TRAPALRM` is still installed. The reload then treats it as ours and exports `on`. The user's TMOUT was already being swallowed by our trap since the first load (the R4 case), so doctor shows `ok` where a warn would be more accurate. This is narrow and harmless: the value is the same and nothing breaks. Fix, if wanted: also remember `${(t)TMOUT}` or compare `$functions[TRAPALRM]` with the exact body we defined. Otherwise document it.
-2. **nit**: `src/prompt_goblin/hooks/zsh.sh:115-116`. If the user adds `trap '…' ALRM` between loads, zsh removes our `TRAPALRM` but our TMOUT stays. The reload then reports `off:user-tmout` ("your own TMOUT is set"), but the user's change was the ALRM trap and the TMOUT is ours. Live sleep is correctly off; only the stated reason and advice are off. Fix: in the drop block, drop ours when TMOUT matches the marker even if `TRAPALRM` is gone, then let `__goblin_alrm_free` report `user-alrm-trap`.
+- **zf_mkdir / zf_rm fallbacks (zsh.sh:89, 95, 113):** `zmodload -F … 2>/dev/null` loads only the `zf_`-prefixed builtins, so the user's `mkdir`/`rm` are not shadowed. `$+builtins[...]` picks `command mkdir/rm` when the module is missing. Both run at init only, inside `__goblin_alrm_free` under `emulate -L zsh`. `test_probe_cleanup_forks_no_rm` can fail, because the fake `rm` is first on PATH. The fallback branch has no test, which is acceptable.
+- **0700 parent creation (zsh.sh:90-97):** only missing parts are created. The walk stops at anything that exists or is a symlink, including a dangling one. Existing folders are never chmod'ed (mkdir on an existing folder fails silently), and `zf_mkdir -m` / `mkdir -m` ignore the umask. A symlinked parent is followed, which is fine for NFS homes. The state dir itself must still pass `(N/f:0700:U)`, which does not follow a symlink, so a planted symlink or a wrong mode still gives `off:state-dir`. Races go only against the user's own folders, and the final check catches them. Python's `ensure_private_dir` (state.py:79-94) does the same thing. The test (umask 022, existing 0755 parent) checks both the created folders and the folder it must not touch.
+- **save_state bool and event gating (state.py:150-156, cli.py:68-69, 200-201):** returns True/False and never raises. No other caller uses the return value. The mood event is now written only after a state write that succeeded, which matches design §4 ("persisted mood"). `test_r9_core.py` blocks the state folder with a plain file, so the write fails even as root. The event log is elsewhere, so the negative tests can fail. Each has a positive control.
+- **Hot path unchanged:** preexec, precmd, `__goblin_apply` and the TRAPALRM body are untouched. All changes are in init code.
+- **Tests stay isolated:** conftest sets `XDG_*`/`USELESS_FRIENDS_EVENTS` for every test and checks repo HEAD. The pty tests set HOME/ZDOTDIR/XDG/GIT_CEILING_DIRECTORIES. I confirmed after the run that nothing was written to the real home and HEAD did not move. The r3 decay test now checks the exact sequence `sad, sad, ok`, and the dead helpers and the ps test that could not fail are gone.
+- **goblin_bin.py:** an assertion at import, never a skip. It also searches the `*_user` scheme scripts dir, and `bash_bins()` honours `GOBLIN_TEST_BASH`, so the `/bin/bash` params are no longer duplicated.
+- **AC8 deviation (`sh -c 'sleep 3; :' s3cr3t-arg`):** this still meets the intent of SOW AC8. The secret is still the third word of a command running at the same time (w1=`sh`, and w2 is only ever sent for git), so the hook sees exactly the same kind of argv as with `sleep 3 s3cr3t-arg`. The slow wrapper keeps a goblin process alive while sampling. The test asserts that goblin lines were seen and that the secret is visible in `ps`, and `ps` does not truncate when stdout is not a tty. So the test can fail if any argv ever carries the command text.
