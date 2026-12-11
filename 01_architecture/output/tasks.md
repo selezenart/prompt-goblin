@@ -185,12 +185,17 @@ All acceptance commands assume that venv is active.
 
 ### T23 Re-loading the rc file stacks goblin faces in the prompt (S, bug)
 - Reported by the owner 2026-12-11 with a screenshot: each `source ~/.zshrc` adds another face to `RPROMPT`, e.g. `[2] (; _ ;) (^ 3 ^)~ (^ 3 ^)~`; the old faces never go away.
-- Cause: the hook remembers the segment it last put in the prompt in `__goblin_prev` and strips it before adding the new one (`zsh.sh:52-53`, `bash.sh:88-89`). On load, `zsh.sh:10` and `bash.sh:11` reset `__goblin_prev=`, so after a re-load the old segment is no longer known and stays in `RPROMPT`/`PS1` for good.
-- Fix: on load, if `__goblin_prev` is already set, first strip it from `RPROMPT` (zsh) / `PS1` (bash), then reset. Same for the bash side. Do not touch anything else in the user's prompt.
+- Cause (zsh only): the hook remembers the segment it last put in `RPROMPT` in `__goblin_prev` and strips it before adding the new one (`zsh.sh:55-56` after the fix). On load, the `typeset -g ... __goblin_prev=` line (`zsh.sh:13` after the fix) reset it, so after a re-load the old segment was no longer known and stayed in `RPROMPT` for good. bash is not affected: `bash.sh:8-9` loads the hook only once per shell (`__goblin_loaded`), so a second `source` or `eval` is a no-op.
+- Fix: on load, if `__goblin_prev` is already set, first strip it from `RPROMPT` (quoted, so pattern characters match literally), then reset. Do not touch anything else in the user's prompt.
 - Tests: pty zsh and bash, source the rc file 3 times, run a failing command → exactly one goblin face in the prompt, the user's own `RPROMPT`/`PS1` text unchanged. Prove red on the current hook first.
 - Owns: `src/prompt_goblin/hooks/zsh.sh`, `src/prompt_goblin/hooks/bash.sh`, new `tests/test_r10_reload.py`.
 - Depends on: round 9 merged. parallel: yes (with T21).
 - Acceptance: `python3 -m pytest tests/test_r10_reload.py -q`, then the full suite.
+
+### T25 Sync the event-log contract text into the commit-garden SOW (S, needs-owner: yes, other repo)
+- Found by `_tools/integration_commit_garden.py` check 8 (2026-12-11): commit-garden `00_brief/SOW.md` lines 69-93 say they are identical in all three SOWs but lag prompt-goblin SOW §6 rev. 2.2 (missing: permissions and NFS caveat, flock/trim and `(inode, offset)` + de-duplication rule, `command.name` null incl. exit 127, `branch` "HEAD" when detached, `message` null with `log_commit_messages=false`, `errors` always null in v1; Writing/Reading/Clock/Size wording differs).
+- The code on both sides is compatible (checks 1-7 pass); only the commit-garden document is behind. The campfire SOW needs the same copy.
+- Owner's task (or the commit-garden session's, on the owner's OK): copy §6 rev. 2.2 word for word into both SOWs. Done when check 8 passes.
 
 ## Milestone 5 (v1.1): goblin and commit-garden
 

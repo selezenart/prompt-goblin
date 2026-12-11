@@ -1,23 +1,20 @@
-# Test report - round 9 (T20), commit c7864b7, branch build/round-9
+# Test report - round 10 (T23: re-loading the rc file stacks faces)
 
-Verdict: PASS. No gap found; no new tests added; src/ untouched; nothing committed.
+Verdict: PASS
 
-## Commands
+## Commands and counts
 | Command | Result |
 |---|---|
-| `.venv/bin/python -m pytest tests/test_acceptance_misc.py tests/test_r9_zsh.py tests/test_r9_core.py -q` | 11 passed, 0 failed (18 s) |
-| `GOBLIN_TEST_BASH=/bin/bash .venv/bin/python -m pytest tests/test_acceptance_misc.py tests/test_r9_zsh.py tests/test_r9_core.py tests/test_acceptance_hooks.py -q` | 29 passed, 0 failed (87 s) |
+| `.venv/bin/python -m pytest tests/test_r10_reload.py -q` | 4 passed |
+| `GOBLIN_TEST_BASH=/bin/bash .venv/bin/python -m pytest tests/test_r10_reload.py -q` | 4 passed |
+| `.venv/bin/python -m pytest -q` (full suite) | 597 passed, 1 skipped (7m55s) |
+| `.venv/bin/python -B _tools/integration_commit_garden.py` | tests 1-7 PASS; test 8 (contract text diff between the two SOWs) FAIL |
 
-## Criteria
-| Criterion | Evidence | Result |
-|---|---|---|
-| AC7 delete state.json/config.cache.json/events.jsonl, rerun: no stderr, recreated, log 0600 | test_acceptance_misc; by hand (tmp HOME/XDG): state.json and events.jsonl recreated, both 0600, stderr empty. config.cache.json is not written by `goblin prompt` (only by config commands), so it was not present to recreate | pass |
-| AC8 `sleep 3 s3cr3t-arg` never visible in goblin process args | test_acceptance_misc (pty + ps sampler) | pass |
-| Carry-over: user `trap ... ALRM` between zsh loads -> off:user-alrm-trap | test_r9_zsh; by hand: `GOBLIN_LIVE_SLEEP=off:user-alrm-trap`, `goblin doctor` warns "you have your own `trap ... ALRM`"; without the trap `on` | pass |
-| Carry-over: TMOUT equal to ours counts as ours (documented known limit) | test_r9_zsh | pass |
-| Carry-over: probe cleanup without rm fork; state parents 0700 | test_r9_zsh | pass |
-| Carry-over: no mood event when state save fails | test_r9_core; by hand: state dir chmod 500, 3 prompts: events 1 -> 1, stderr empty | pass |
-| Carry-over: GOBLIN_TEST_BASH respected | bash run above, 29 passed | pass |
+## Manual check (isolated tmp HOME/ZDOTDIR, interactive shell via pty, venv goblin first on PATH)
+Script: scratchpad `manual.py`; source rc 3 times, then `false`, `make` in an empty dir, `true`.
+- zsh (.zshrc: `RPROMPT="USERRP"`, `eval "$(goblin init zsh)"`): RPROMPT after each step = exactly one face + ` USERRP` ((; _ ;) after false and make, (o . o) after true). `precmd_functions` = `__goblin_precmd` once, `preexec_functions` = `__goblin_preexec` once.
+- bash (PS1 `USERPS \$ `): PS1 holds exactly one face + `USERPS $ ` each time ([1]/[2] exit-code badge on failures); `__goblin_preexec`/`__goblin_precmd` registered once each.
 
-Manual by-hand runs used a scratchpad HOME/XDG only; real home untouched.
-Note: doctor prints a message (not the literal token `off:user-alrm-trap`); the token is in `$GOBLIN_LIVE_SLEEP`.
+## Notes
+- Integration test 8 is a pre-existing SOW wording drift (Clock, Reading, Writing, Size rules, `command` event name field), not related to T23. The script rewrote `04_test/output/integration-commit-garden.md`.
+- No gap found, so no `tests/test_r10_extra.py` was added. src/ untouched, nothing committed.
