@@ -31,3 +31,31 @@ I ran `.venv/bin/python -m pytest -q tests/test_r9_core.py tests/test_r9_zsh.py 
 - **Tests stay isolated:** conftest sets `XDG_*`/`USELESS_FRIENDS_EVENTS` for every test and checks repo HEAD. The pty tests set HOME/ZDOTDIR/XDG/GIT_CEILING_DIRECTORIES. I confirmed after the run that nothing was written to the real home and HEAD did not move. The r3 decay test now checks the exact sequence `sad, sad, ok`, and the dead helpers and the ps test that could not fail are gone.
 - **goblin_bin.py:** an assertion at import, never a skip. It also searches the `*_user` scheme scripts dir, and `bash_bins()` honours `GOBLIN_TEST_BASH`, so the `/bin/bash` params are no longer duplicated.
 - **AC8 deviation (`sh -c 'sleep 3; :' s3cr3t-arg`):** this still meets the intent of SOW AC8. The secret is still the third word of a command running at the same time (w1=`sh`, and w2 is only ever sent for git), so the hook sees exactly the same kind of argv as with `sleep 3 s3cr3t-arg`. The slow wrapper keeps a goblin process alive while sampling. The test asserts that goblin lines were seen and that the secret is visible in `ps`, and `ps` does not truncate when stdout is not a tty. So the test can fail if any argv ever carries the command text.
+
+## Re-review (fix round 1)
+
+Diff checked: `git diff HEAD~1 HEAD` (453830c) and the full `git diff main...HEAD`. I ran `.venv/bin/python -m pytest tests/test_r9_zsh.py tests/test_acceptance_misc.py -q` in the foreground: 9 passed. Afterwards `git status` was clean and HEAD was still 453830c. I also ran a manual re-load matrix with `zsh -f -i` and a stub `goblin`, in the scratchpad, comparing the HEAD~1 hook with the HEAD hook. The case is: load, change X, load again.
+
+| X between loads | HEAD~1 | HEAD |
+|---|---|---|
+| `TMOUT=600` | off:user-tmout, TMOUT=600, **our TRAPALRM kept** | off:user-tmout, TMOUT=600, no TRAPALRM |
+| `unset TMOUT` | **off:user-trapalrm** (our leftover trap) | on, TMOUT=300, our trap |
+| `trap true ALRM` | off:user-alrm-trap, TMOUT dropped | same |
+| nothing / `TMOUT=300` | on | on |
+| user `TRAPALRM(){...}` | off:user-trapalrm, user function kept | same |
+
+### Status of round-9 findings
+
+1. **should-fix, zsh.sh:121-125 (our TRAPALRM swallowing the user's auto-logout): FIXED.** Now, whenever the marker is set, the hook calls `unfunction` on our TRAPALRM if its body contains `__goblin_asleep`, whatever TMOUT is. TMOUT is still dropped only when it equals the marker. A user's own TRAPALRM or `trap … ALRM` is never removed. The matrix above shows that both bad cases (TMOUT changed, and TMOUT unset) are fixed. The two new tests in `tests/test_r9_zsh.py:59-67` pin exactly these cases and would be red against HEAD~1 (F=1, and off:user-trapalrm).
+2. **should-fix, 02_build/output/T20.md missing: FIXED.** The note exists. It covers each carry-over item, the AC8 deviation and its reason, the red evidence for each new test, and the known limit.
+3. **nit, test_acceptance_misc.py goblin lookup: FIXED.** The file now uses `goblin_bin.GOBLIN` and `bash_bins()[1:]`. The bash params are the same as in `test_acceptance_hooks.py`, and `GOBLIN_TEST_BASH` is honoured.
+4. **nit, README.md:137 wording: FIXED.** It now covers both outcomes: the goblin takes over the TMOUT, or it drops it when the user also set `trap … ALRM`.
+5. **nit, test_acceptance_misc.py:6 long docstring line: FIXED.** The line is wrapped.
+
+### New findings
+
+1. **nit** `src/prompt_goblin/hooks/zsh.sh:117-120`: the comment still reads as if TMOUT and TRAPALRM are dropped together ("marker + same value + our function body"). Since this fix, our TRAPALRM is removed on any re-load by its body alone, and TMOUT is removed only when it has the same value. **Fix:** split the comment into two lines. One: "our TRAPALRM (body has `__goblin_asleep`) is always removed on re-load, so it can never catch a TMOUT the user set". Two: "TMOUT is dropped only while it still equals the marker".
+
+### Verdict (fix round 1): APPROVED
+
+0 blockers, 0 should-fix, 1 nit (the comment wording; it does not block).

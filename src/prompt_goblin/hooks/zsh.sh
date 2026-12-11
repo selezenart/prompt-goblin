@@ -114,10 +114,11 @@ __goblin_alrm_free() {
   return $rc
 }
 __goblin_why=
-# Re-load (`source ~/.zshrc`): a TMOUT/TRAPALRM that are still exactly the ones we installed
-# (marker + same value + our function body) are ours, not the user's: drop them, then decide anew.
-# A `trap ... ALRM` the user added in between replaced our TRAPALRM: our TMOUT is still ours, so
-# drop it and let the probe find the user's trap (off:user-alrm-trap, not off:user-tmout).
+# Re-load (`source ~/.zshrc`): when we installed live sleep before (marker set), decide about
+# each piece on its own, then decide anew. Our TRAPALRM (its body names __goblin_asleep) always
+# goes, so it never swallows a TMOUT the user set in between. TMOUT goes only while it still
+# equals the marker; a different value is the user's. A `trap ... ALRM` the user added already
+# replaced our TRAPALRM, and the probe below then reports off:user-alrm-trap.
 if [[ -n ${__goblin_tmout_ours:-} ]]; then
   if (( ${+TMOUT} )) && [[ $TMOUT == $__goblin_tmout_ours ]]; then unset TMOUT; fi
   if (( ${+functions[TRAPALRM]} )) && [[ ${functions[TRAPALRM]} == *__goblin_asleep* ]]; then unfunction TRAPALRM 2>/dev/null; fi
