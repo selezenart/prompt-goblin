@@ -1,2 +1,1 @@
-pass
-round 9 fix round 1 APPROVED: 0 blockers, 0 should-fix, 1 nit (zsh.sh:117-120 comment wording). All 5 round-9 findings fixed. See review.md "Re-review (fix round 1)".
+pass: round 10 re-review (fix round 1) APPROVED: all 3 should-fix and 3 nits fixed; 1 new nit (unused GARDEN_PY precondition). See review.md.
