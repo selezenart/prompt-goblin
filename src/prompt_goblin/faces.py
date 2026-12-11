@@ -12,6 +12,13 @@ FACES = {
     "panic": {"face": "(O _ O)!", "color": "91"},
     "sleepy": {"face": "(- . -) z", "color": "36"},
     "snort": {"face": "(o . O)*snort*", "color": "33"},
+    # Garden glance: display keys only (never moods, never persisted).
+    "glance_happy_right": {"face": "( ^ v ^)", "color": "92"},
+    "glance_happy_left": {"face": "(^ v ^ )", "color": "92"},
+    "glance_worry_right": {"face": "( o ~ o)", "color": "33"},
+    "glance_worry_left": {"face": "(o ~ o )", "color": "33"},
+    "glance_ok_right": {"face": "( o . o)", "color": "32"},
+    "glance_ok_left": {"face": "(o . o )", "color": "32"},
 }
 
 PET_LINES = (

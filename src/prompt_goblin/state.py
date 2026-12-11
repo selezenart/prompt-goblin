@@ -15,6 +15,8 @@ DEFAULT_CONFIG = {
     "events": True,
     "color": True,
     "show_exit_badge": True,
+    "plant_side": "right",
+    "garden_glance": True,
 }
 
 DEFAULT_STATE = {
@@ -24,6 +26,9 @@ DEFAULT_STATE = {
     "last_prompt_ts": 0.0,
     "counters": {"commands": 0, "fails": 0, "commits": 0, "pets": 0},
     "last_segment": "",
+    "garden_cursor": None,
+    "glance": None,
+    "garden_seen_ts": 0.0,
 }
 
 _MOODS = tuple(m for m in mood.MOODS if m != "snort")
@@ -54,6 +59,8 @@ def _valid_config_value(key, val):
         return _is_int(val) and val >= 1
     if key in ("commit_aliases", "happy_commands"):
         return _str_list(val)
+    if key == "plant_side":
+        return val in ("left", "right")
     return isinstance(val, bool)
 
 
@@ -143,6 +150,15 @@ def load_state():
                 st["counters"][k] = c[k]
     if isinstance(raw.get("last_segment"), str):
         st["last_segment"] = raw["last_segment"]
+    cur = raw.get("garden_cursor")
+    if (isinstance(cur, list) and len(cur) == 2 and all(_is_int(i) and i >= 0 for i in cur)):
+        st["garden_cursor"] = list(cur)
+    g = raw.get("glance")
+    if (isinstance(g, dict) and isinstance(g.get("change"), str) and isinstance(g.get("ts"), str)
+            and all(g.get(k) is None or _is_num(g.get(k)) for k in ("x", "y"))):
+        st["glance"] = {"change": g["change"], "x": g.get("x"), "y": g.get("y"), "ts": g["ts"]}
+    if _is_num(raw.get("garden_seen_ts")):
+        st["garden_seen_ts"] = float(raw["garden_seen_ts"])
     return st
 
 

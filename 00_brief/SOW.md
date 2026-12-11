@@ -1,4 +1,4 @@
-# Statement of Work: prompt-goblin (rev. 2.2)
+# Statement of Work: prompt-goblin (rev. 2.3)
 
 A tiny goblin that lives in your shell prompt. It reacts to what you do in the terminal: it's happy when commands succeed, sulks on non-zero exit codes, panics at norminette errors, and falls asleep when you leave it alone. It is almost useless, and that is the point.
 
@@ -6,6 +6,8 @@ Part of the "useless friends" set (prompt-goblin, commit-garden, campfire). Each
 
 > **Rev. 2 (2026-12-09)** fixes from the review: a single `$?` capture, mood computed in the prompt call (no one-prompt lag), no full command line in argv, a workable idle model, `errors` always null in v1, hash format fixed, lock-protected log trim, rotation detection for readers, file permissions, segment placement, empty-Enter handling, mood precedence, compiled config cache, bash-preexec, pty-based hook tests, early timing check. **Section 6 changed: copy it into the commit-garden and campfire SOWs too.**
 >
+> **Rev. 2.3 (2026-12-11)** owner decision D1 on design v1.1: the `garden` row in §6 gets `change`, `x`, `y` and `screen` so the goblin can glance toward the plant widget (T22). Still `v:1`: readers skip unknown fields. **§6 changed: copy it into the commit-garden and campfire SOWs (T25).**
+
 > **Rev. 2.2 (2026-12-09)** owner decision after round 2 review: the hook sends `w1`/`w2` only when the shell recognises `w1` as a command, alias, function, builtin or keyword; otherwise they are empty and `name` is `null`, whatever the exit code (a mistyped password with `*?[` exits 1, not 127). **§6 changed again: copy it into the commit-garden and campfire SOWs.**
 >
 > **Rev. 2.1 (2026-12-09)** owner decisions on the design: exit 127 sends no words and logs `name: null`, panic/sad beat snort, signal exits skip decay, `GOBLIN_SEGMENT_PLAIN` for starship, plus approved design deviations D1–D7. **Section 6 changed again (`command.name`): copy it into the commit-garden and campfire SOWs too.**
@@ -162,7 +164,7 @@ This section is identical in all three SOWs. Change it in all three at once.
 | `command` | `name` (first word only; `null` when the shell did not recognise it as a command, which includes every exit 127), `exit_code`, `duration_ms` | prompt-goblin |
 | `mood` | `mood` | prompt-goblin (only when it changes) |
 | `norminette` | `ok` (bool), `errors` (int or null; always null in prompt-goblin v1) | prompt-goblin |
-| `garden` | `stage`, `health` (0..1) | commit-garden (optional, v1.1) |
+| `garden` | `stage` (int), `health` (0..1), `change` (`"grow"` \| `"wilt"` \| `"replant"`), `x`, `y` (int or null: widget centre on the desktop), `screen` (str or null) | commit-garden (v1.1) |
 
 - **Writing:** open with `O_APPEND` and write each line in **one** `write()` of under 4 KB, so appends from parallel shells stay whole on local filesystems. Writers truncate `message` so the line fits. Create the folder if it's missing. Appends take no lock.
 - **NFS caveat:** `O_APPEND` is not atomic on NFS (common for 42 home folders), so lines may rarely interleave there. Readers must already skip malformed lines; no further guarantee.
