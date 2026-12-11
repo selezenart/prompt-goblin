@@ -65,8 +65,8 @@ def cmd_prompt(opts: dict) -> None:
             st["mood_age"] = r.mood_age
             st["last_prompt_ts"] = time.time()
             st["last_segment"] = plain
-            state.save_state(st)
-            if r.changed and cfg_d.get("events", True):
+            saved = state.save_state(st)
+            if saved and r.changed and cfg_d.get("events", True):
                 from . import events    # lazy: design 2.1, only on a persisted mood change
                 events.append_event("mood", {"mood": r.mood})
         except Exception:
@@ -197,8 +197,8 @@ def _force_and_save(mood_name: str, pets: int) -> None:
     st["counters"]["pets"] += pets
     st["last_prompt_ts"] = time.time()
     st["last_segment"] = faces.render_plain(r.display, None)
-    state.save_state(st)
-    if r.mood != prev and _refreshed_config(state).get("events", True):
+    saved = state.save_state(st)
+    if saved and r.mood != prev and _refreshed_config(state).get("events", True):
         from . import events
 
         events.append_event("mood", {"mood": r.mood})

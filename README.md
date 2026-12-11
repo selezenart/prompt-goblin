@@ -134,8 +134,10 @@ Environment: `GOBLIN_PLACEMENT=default|none` (set before the `eval`), `NO_COLOR`
 - Commits made from an IDE are not seen (a per-repo git hook is planned for v1.1).
 - bash older than 5 measures command duration with 1 second resolution.
 - If you set `TMOUT` after the `eval`, it overrides the goblin's, and the goblin's `TRAPALRM` would swallow your auto-logout. Put the `eval` last.
+- zsh: if you set `TMOUT` to exactly the goblin's idle time in seconds and then reload `.zshrc`, the goblin cannot tell it from its own and takes it over (`goblin doctor` then says live sleep is `on`).
 - On NFS homes (common at 42), log lines from shells writing at the same moment may rarely interleave. Readers skip malformed lines.
 - Commands the shell doesn't know by name (`./a.out`, a typo, a password typed by mistake) are logged with `name: null`. Their exit code still sets the mood.
+- The commit event reads the commit hash and message in the background, after your prompt is back. If you move `HEAD` again within a moment (`git commit --amend`, a checkout, the next commit), the event can name that newer commit.
 - `goblin ...` commands never trigger a snort or change the mood by themselves.
 - With `ignoreboth` or `ignorespace` in `HISTCONTROL` (bash), running the exact same command twice in a row sends an empty name the second time, because it looks like a command typed with a leading space. The mood still works. When the goblin cannot tell (a `PROMPT_COMMAND` that reloads history, or `HISTCONTROL` switched on after the `eval`), it also sends no name: your privacy wins over the love/snort triggers.
 - The goblin never changes `HISTCONTROL`: it turns off the part of bash-preexec that does, so a leading space still keeps a command out of your history. Set `HISTCONTROL` wherever you like.

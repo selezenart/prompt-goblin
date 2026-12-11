@@ -151,8 +151,9 @@ def save_state(st):
         out = dict(st)
         out["v"] = _VERSION
         atomic_write_json(state_path(), out)
+        return True
     except Exception:
-        pass
+        return False
 
 
 def read_config_cache():

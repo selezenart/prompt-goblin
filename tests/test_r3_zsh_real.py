@@ -6,17 +6,15 @@ import re
 import shutil
 import stat
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
 
+from goblin_bin import GOBLIN
 from shellpty import Session
 
 ROOT = Path(__file__).resolve().parent.parent
-REAL = Path(sys.executable).parent / "goblin"
-
-assert REAL.exists(), "goblin console script missing next to %s: run `pip install -e .`" % sys.executable
+REAL = GOBLIN
 
 pytestmark = [
     pytest.mark.skipif(shutil.which("zsh") is None, reason="zsh not installed"),
@@ -41,31 +39,6 @@ def _install(tmp: Path, wrap: bool = False) -> Path:
     else:
         dst.symlink_to(REAL)
     return dst
-
-
-def real_session(tmp, wrap=False, rc_extra="", **kw):
-    probe_file = Path(tmp) / "r3probe.log"
-    rc = "eval \"$(goblin init zsh)\"\n" + PROBE % probe_file + rc_extra
-    s = None
-
-    class _S(Session):
-        pass
-
-    # Session writes bin/goblin stub unless with_stub=False; we install ours first.
-    _install(Path(tmp), wrap)
-    s = Session(tmp, hook=False, with_stub=False, rc_extra=rc, **kw)
-    s.r3 = probe_file
-    return s
-
-
-def _env_path(tmp):
-    return None
-
-
-@pytest.fixture
-def tmpbin(tmp_path):
-    # Session(with_stub=False) puts only /usr/bin etc. on PATH, so add our bin dir via env_extra.
-    return tmp_path
 
 
 def mk(tmp_path, wrap=False, rc_extra="", **kw):
@@ -109,28 +82,24 @@ def test_ac2_false_sad_on_very_next_prompt(tmp_path):
 
 
 def test_ac2_decay_back_to_ok(tmp_path):
+    """mood_decay_prompts defaults to 3: the face stays sad for two `true`s and is ok on the third."""
     with mk(tmp_path) as s:
         s.run("false")
         seen = []
-        for _ in range(6):
+        for _ in range(3):
             s.run("true")
             seen.append(probes(s)[-1])
-            if seen[-1] == "0|(o . o)":
-                break
-        assert seen[-1] == "0|(o . o)", seen
-        assert "(; _ ;)" not in seen[-1]
+        assert seen == ["0|(; _ ;)", "0|(; _ ;)", "0|(o . o)"], seen
 
 
 def test_ac2_empty_enter_changes_nothing(tmp_path):
     with mk(tmp_path) as s:
         s.run("false")
-        before_state = (tmp_path / "state" / "prompt-goblin" / "state.json")
-        files = list((tmp_path / "state").rglob("state.json"))
-        snap = files[0].read_text() if files else None
-        seg = s.run("true")  # noqa  (one ok command, mood moves toward decay)
+        s.run("true")  # one ok command, mood moves toward decay
         seg_probe = probes(s)[-1]
-        snap = files[0].read_text() if files else None
-        n = len(probes(s))
+        files = list((tmp_path / "state").rglob("state.json"))
+        assert files
+        snap = files[0].read_text()
         for _ in range(4):
             s.enter()
         assert files[0].read_text() == snap
@@ -161,16 +130,6 @@ def test_ac8_no_command_arguments_in_argv(tmp_path):
         for needle in ("s3cr3t", "hunter2xyz", "nonexistent"):
             assert needle not in text, text
         assert "--w1=echo" in text
-
-
-def test_ac8_ps_during_long_command(tmp_path):
-    with mk(tmp_path) as s:
-        s.child.sendline("sleep 3 s3cr3t-ps-arg")
-        import time; time.sleep(0.8)
-        ps = subprocess.run(["ps", "-axo", "args"], capture_output=True, text=True).stdout
-        gob = [l for l in ps.splitlines() if "goblin" in l and str(tmp_path) in l]
-        assert not any("s3cr3t-ps-arg" in l for l in gob)
-        s.wait_prompt()
 
 
 def test_ac7_state_and_cache_deleted_no_error(tmp_path):

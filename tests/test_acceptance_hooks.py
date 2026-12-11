@@ -4,7 +4,7 @@ One readable file named after the criteria. Short on purpose: test_r3_zsh_real.p
 already prove most of this in detail (argv privacy, config baking, pet/feed/sleep, the timing edges);
 here each criterion is checked once per shell at acceptance level.
 
-Rules kept here: the CLI comes from sys.executable's bin dir (missing = failure, not a skip); HOME,
+Rules kept here: the CLI comes from goblin_bin (next to sys.executable, else the user scripts dir; missing = failure, not a skip); HOME,
 ZDOTDIR, XDG_*, cwd and the event log live in tmp_path; git cannot climb out of it; nothing touches
 the network or the repo. Tests that are not about live sleep switch it off the supported way (a user
 TMOUT in the rc). Idle is made tiny by writing idle_minutes = 0.05 straight into the config cache
@@ -27,23 +27,20 @@ from pathlib import Path
 import pexpect
 import pytest
 
+from goblin_bin import GOBLIN, bash_bins
 from shellpty import Session
 
 ROOT = Path(__file__).resolve().parent.parent
 PY = Path(sys.executable)
-REAL = PY.parent / "goblin"
-
-assert REAL.exists(), "goblin console script missing next to %s: run `pip install -e .`" % sys.executable
+REAL = GOBLIN
 
 OK, SAD, SLEEPY, SNORT = "(o . o)", "(; _ ;)", "(- . -) z", "(o . O)*snort*"
 IDLE_S = 3  # idle_minutes = 0.05
 
+# bash params are distinct and honour GOBLIN_TEST_BASH (see goblin_bin.bash_bins)
 _SHELLS = [pytest.param("zsh", None, id="zsh",
-                        marks=pytest.mark.skipif(shutil.which("zsh") is None, reason="zsh not installed")),
-           pytest.param("bash", None, id="bash")]
-# on Linux (usrmerge) /bin/bash and PATH bash are the same file: don't run everything twice
-if Path("/bin/bash").exists() and os.path.realpath("/bin/bash") != os.path.realpath(shutil.which("bash") or ""):
-    _SHELLS.append(pytest.param("bash", "/bin/bash", id="bash-/bin/bash"))
+                        marks=pytest.mark.skipif(shutil.which("zsh") is None, reason="zsh not installed"))] + \
+          [pytest.param("bash", b, id="bash" if b is None else "bash-/bin/bash") for b in bash_bins()]
 SHELLS = pytest.mark.parametrize("shell,bashbin", _SHELLS)
 
 

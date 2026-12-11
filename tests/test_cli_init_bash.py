@@ -1,15 +1,14 @@
 """`goblin init bash` must be safe to eval from .bashrc (design 6.2 wrapper)."""
 import os
 import subprocess
-import sys
 from pathlib import Path
 
 import pexpect
 import pytest
 
+from goblin_bin import GOBLIN
+
 ROOT = Path(__file__).resolve().parent.parent
-GOBLIN = Path(sys.executable).parent / "goblin"
-assert GOBLIN.exists(), "goblin console script missing next to %s: run `pip install -e .`" % sys.executable
 BASH = os.environ.get("GOBLIN_TEST_BASH") or "bash"
 
 
