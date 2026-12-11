@@ -5,6 +5,9 @@
 # .zshrc, where `return` would abort the user's whole rc file.
 if [[ -o interactive ]] && command -v goblin >/dev/null 2>&1 && zmodload zsh/datetime 2>/dev/null; then
 autoload -Uz add-zsh-hook
+# re-load (`source ~/.zshrc`): the segment we put in RPROMPT earlier is still there; strip it before
+# __goblin_prev is reset below, or the old faces stay for good. Nothing else in RPROMPT is touched.
+if [[ -n ${__goblin_prev-} ]]; then RPROMPT=${RPROMPT/"$__goblin_prev"/}; fi
 export GOBLIN_HOOK=1 GOBLIN_HOOK_SHELL=zsh GOBLIN_SEGMENT_PLAIN=
 typeset -g GOBLIN_SEGMENT= __goblin_ran= __goblin_started= __goblin_w1= __goblin_w2= __goblin_rmrf=
 typeset -g __goblin_t0= __goblin_idle=0 __goblin_last=$EPOCHSECONDS __goblin_prev= __goblin_asleep=
