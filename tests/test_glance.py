@@ -99,10 +99,49 @@ def test_trim_rereads_new_file_skipping_seen(tmp_path):
     with open(new, "w") as f:
         f.write(ev("grow", ts="2026-12-11T09:30:00+01:00") + "\n" + ev("wilt", ts="2026-12-11T10:00:01+01:00") + "\n")
     os.replace(new, p)
+    os.utime(p, (seen + 60, seen + 60))  # the trim just happened: mtime is "now" for the age window
     latest, cur2 = glance.read_garden(p, cur, seen)
     assert latest["change"] == "wilt" and cur2 == end_cursor(p)
     latest, _ = glance.read_garden(p, [cur2[0] + 1, 0], glance._iso_epoch("2026-12-11T10:00:01+01:00"))
     assert latest is None  # nothing replays
+
+
+def _trim_with(tmp_path, tail_lines, mtime):
+    p = mk(tmp_path, [ev(ts="2026-12-01T09:00:00+01:00"), ev(ts="2026-12-01T09:10:00+01:00")])
+    _, cur = glance.read_garden(p, None)
+    new = str(tmp_path / "n")
+    with open(new, "w") as f:
+        f.write("\n".join(tail_lines) + "\n")
+    os.replace(new, p)
+    os.utime(p, (mtime, mtime))
+    return p, cur
+
+
+def test_trim_default_seen_ts_does_not_replay_old_event(tmp_path):
+    old = "2026-12-01T09:10:00+01:00"  # 10 days before the trim
+    p, cur = _trim_with(tmp_path, [ev("wilt", ts=old)], glance._iso_epoch(old) + 10 * 86400)
+    assert glance.read_garden(p, cur, 0.0)[0] is None
+
+
+def test_trim_old_event_dropped_even_with_old_seen_ts(tmp_path):
+    old = "2026-12-01T09:10:00+01:00"
+    mt = glance._iso_epoch(old) + 10 * 86400
+    p, cur = _trim_with(tmp_path, [ev("grow", ts="2026-12-11T09:00:00Z"), ev("wilt", ts=old)], mt)
+    latest, _ = glance.read_garden(p, cur, 5.0)
+    assert latest["change"] == "grow"
+
+
+def test_trim_recent_event_still_read(tmp_path):
+    t = "2026-12-11T10:00:00+01:00"
+    p, cur = _trim_with(tmp_path, [ev("wilt", ts=t)], glance._iso_epoch(t) + 60)
+    assert glance.read_garden(p, cur, 5.0)[0]["change"] == "wilt"
+
+
+def test_side_for_rejects_future_ts():
+    win = {"x": 0, "w": 100, "ts": 1_000_000 + 3600}
+    assert glance.side_for(win, 900, 5, "left", now=1_000_000) == "left"  # 1 h in the future: default
+    win["ts"] = 1_000_000 + 60  # small skew is fine
+    assert glance.side_for(win, 900, 5, "left", now=1_000_000) == "right"
 
 
 def test_iso_epoch():

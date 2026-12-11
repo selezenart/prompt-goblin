@@ -155,7 +155,7 @@ def _ok(res):
 
 def _cache_file(tty):
     key = ttykey(tty)
-    return os.path.join(state.state_dir(), "win", key + ".json") if key else None
+    return os.path.join(state.state_dir(), "win", "tty-" + key + ".json") if key else None
 
 
 def read_cache(tty):
@@ -296,11 +296,11 @@ def locate(tty, foreground=True):
     -1743, cached 24 h) and "no-consent" (background asked before `goblin doctor` was allowed
     for this terminal app; normal 60 s TTL, retried once consent exists).
     Background (foreground=False) never runs osascript unless a foreground run succeeded for the
-    same TERM_PROGRAM (win/consent.json), so no Automation dialog can pop up from a prompt hook.
+    same TERM_PROGRAM (win/consent.json; tty caches are win/tty-<key>.json, so they cannot collide), so no Automation dialog can pop up from a prompt hook.
     Foreground osascript gets FOREGROUND_MAC_TIMEOUT so the user can answer that dialog.
     """
     try:
-        if not ttykey(tty) or str(tty).startswith("-"):
+        if not ttykey(tty):
             return {"method": None, "reason": "error"}
         env = os.environ
         now = time.time()

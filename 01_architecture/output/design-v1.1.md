@@ -1,6 +1,8 @@
 # prompt-goblin: design v1.1 (T22 garden glance, T24 pixel goblin demo)
 
-Inputs: SOW rev. 2.2 (§4 faces, §5.6, §6), `design.md` (v1, still valid), `00_brief/design-goblin.md`
+_Updated after round-11 review (finding N2): A.2, A.3, A.4 and A.6 now match what was built._
+
+Inputs: SOW rev. 2.3 (§4 faces, §5.6, §6), `design.md` (v1, still valid), `00_brief/design-goblin.md`
 (sprite and demo spec), owner answers in `tasks.md` T22/T24 (2026-12-11). commit-garden was read, not changed.
 Where this file and `design.md` differ, this file wins for v1.1 only.
 
@@ -63,21 +65,28 @@ not allowed on the hot path).
 | none | Wayland, WSL, ssh, tmux/screen, other terminals | **Unknown** → `plant_side` fallback. |
 
 Rules:
-- `locate(tty) -> {"x","y","w","h","method"}` or `{"method": null, "reason": "<wayland|wsl|ssh|tmux|terminal|denied|error|no-tool>"}`.
+- `locate(tty, foreground=True) -> {"x","y","w","h","method"}` or `{"method": null, "reason": "<wayland|wsl|ssh|tmux|terminal|no-consent|denied|error|no-tool>"}`.
+  A bad tty (no `ttykey`, or starting with `-`) → `error`. Unknown `TERM_PROGRAM` on macOS → `terminal`, no osascript.
 - Skip conditions, checked first, no subprocess: `SSH_CONNECTION`/`SSH_TTY` → ssh; `TMUX`/`STY` → tmux;
   `WSL_DISTRO_NAME` set → wsl; `WAYLAND_DISPLAY` set or `XDG_SESSION_TYPE=wayland` → wayland (even with
   XWayland's `DISPLAY`, a native terminal is invisible to X tools); no `DISPLAY` on Linux → no-display.
 - The tty is passed to osascript as an `on run argv` argument, never pasted into script text.
-- Every subprocess: argv list, `stdin=DEVNULL`, 2 s total timeout, output parsed by pure functions
+- Every subprocess: argv list, `stdin=DEVNULL`, output decoded as UTF-8 with `errors="replace"`, timeout 2 s
+  (`TIMEOUT`), except foreground osascript on macOS: 60 s (`FOREGROUND_MAC_TIMEOUT`, the Automation dialog
+  waits for the user). Output is parsed by pure functions
   (`parse_osascript_bounds`, `parse_xwininfo`, `parse_xdotool_shell`) that tests feed with canned text.
-- **macOS Automation consent.** A background job must never pop up a dialog. The background path runs
-  osascript only after `goblin doctor` has run it once in the foreground and it succeeded (the cache
-  records `"consent": "ok"`). Error -1743 (not authorised) is cached as `reason: denied` for 24 h.
+- **macOS Automation consent, once per terminal app.** A background job must never pop up a dialog.
+  Consent is stored in `<state_dir>/win/consent.json` (0600, atomic), keyed by `TERM_PROGRAM`:
+  `{"Apple_Terminal": "ok", "iTerm.app": "ok"}`. Only a successful foreground osascript (`goblin doctor`)
+  sets an entry; a foreground -1743 removes only that app's entry. The background path runs osascript
+  only if the current `TERM_PROGRAM` has `"ok"`; otherwise `reason: no-consent` (normal 60 s TTL, so it
+  retries once consent exists; doctor tells the user to run `goblin doctor`). Only a real -1743 gives
+  `reason: denied`, cached 24 h.
 - **Cache:** `<state_dir>/win/<ttykey>.json` (folder 0700, file 0600, atomic), `ttykey` = tty path
-  without `/dev/`, `/` → `-` (`ttys003`, `pts-4`). Content: `{"v":1,"ts":…,"x","y","w","h","method","reason","consent"}`.
+  without `/dev/`, `/` → `-` (`ttys003`, `pts-4`). Content: `{"v":1,"ts":…,"x","y","w","h","method","reason"}` (no `consent` field; `ts` = epoch s).
 - **When `record` refreshes it:** `garden_glance` is on, `--tty` was given, state.json shows a garden
   event in the last 7 days (`garden_seen_ts`, read only; `record` still never writes state.json), and
-  the cache is missing or older than 60 s (24 h for `denied`). Users without commit-garden pay nothing.
+  the cache is missing or older than 60 s (`no-consent` included; 24 h for `denied`). Users without commit-garden pay nothing.
 - The hook passes the tty: zsh `--tty "$TTY"` (a parameter, no fork); bash runs `tty` once at load
   into `__goblin_tty` (one fork per shell start, none per prompt). Passed to `prompt` and `record`.
   The tty name is already public in `ps`, so this adds nothing to §8.
@@ -91,19 +100,29 @@ come two prompts late, and not reliably). So `prompt` reads the log tail itself,
 - New hot-path module `src/prompt_goblin/glance.py`: imports `os`, `json` only. Imported by
   `cmd_prompt` only on real-command prompts and only when `garden_glance` is true.
 - state.json gets `garden_cursor` `[inode, offset]`, `glance` (pending: `{"change","x","y","ts"}` or
-  null) and `garden_seen_ts`. All validated in `load_state` like the existing keys.
-- `read_garden(path, cursor) -> (latest_or_None, new_cursor)`: one `os.stat`; same inode and size →
-  return at once (no open). Else read from `offset` (at most the last 8 KB), consume complete lines
-  only, `json.loads` only lines containing `"garden"`, keep the newest valid one (`source ==
-  "commit-garden"`, `v <= 1`, `change` a str; bad `x`/`y` become null). No cursor yet, inode changed
-  or size < offset (trim) → cursor jumps to the end, nothing replayed.
+  null) and `garden_seen_ts`. All validated in `load_state` like the existing keys (`glance` with the
+  same `change`/`ts` checks as below). `garden_seen_ts` is a float epoch: `time.time()` when `prompt`
+  took a garden event, not the event's ISO `ts`; `winpos` accepts only a finite positive int/float.
+- `read_garden(path, cursor, seen_ts=None) -> (latest_or_None, new_cursor)`: one `os.stat`; same inode
+  and size → return at once (no open). Else read from `offset` (at most the last 8 KB; if that window
+  starts after the cursor, one extra byte decides whether the first line is whole), consume complete
+  lines only, `json.loads` only lines containing `"garden"`, keep the newest valid one (`source ==
+  "commit-garden"`, `v <= 1`, `change` in `grow|wilt|replant` else the event is ignored, `ts` kept only
+  if a str of at most 40 printable-ASCII chars else `""`; bad `x`/`y` become null).
+- No cursor yet → cursor jumps to the end, nothing replayed. Inode changed or size < offset (trim):
+  with a positive `seen_ts` (`prompt` passes `garden_seen_ts`) the new file is re-read from its start (last 8 KB)
+  and events whose ISO `ts` is <= `seen_ts`, unparsable, or more than 24 h older than the file's mtime are dropped; without `seen_ts`, or with `0.0`
+  (no history), the cursor jumps to the end.
 - A newer garden event replaces a pending one. Cost: one stat plus a read of about 200 bytes
   (the goblin's own `command` lines). `tests/test_hotpath.py` and the T08 timing gate cover it.
 
 ### A.4 Direction rule and fallback
 
-`side_for(win, gx, gy, plant_side) -> "left" | "right"` (pure, in `glance.py`):
-- `win` = the cached window of this tty (ignore it if older than 24 h) and `gx`, `gy` from the pending
+`side_for(win, gx, gy, plant_side, now=None) -> "left" | "right"` (pure, in `glance.py`):
+- With `now` (epoch s; `prompt` passes `time.time()`), the cached window is used only if its `ts` is
+  present and `-300 s <= now - ts <= 24 h` (missing, stale or future → ignored); else `plant_side`. Without
+  `now` the age check is skipped (tests only).
+- `win` = the cached window of this tty and `gx`, `gy` from the pending
   event both known: `dx = gx - (win.x + win.w / 2)`; `dx > 0` → right, `dx < 0` → left.
 - Otherwise (no tty, no cache, method null, `x`/`y` null, `dx == 0`) → `plant_side`.
 - Up/down are not used: they have no readable text face, and a widget straight above or below the
@@ -143,13 +162,15 @@ def glance_display(display: str, change: "Optional[str]", side: str) -> "Tuple[s
 ### A.6 `goblin doctor`
 
 Three new lines, same `ok|warn|fail  <check>  <detail>` format. Doctor runs `locate` live for its own tty
-(`os.ttyname(0)`), writes the cache (this is the step that grants macOS consent), and never fails the run.
+(`os.ttyname(0)`) with `foreground=True` (macOS timeout 60 s), writes the cache and, on success, the
+consent entry for this `TERM_PROGRAM` in `win/consent.json`; it never fails the run.
 
 ```
 ok    garden     last garden event 2026-12-11T10:02:00+01:00 (grow, at 1712,948 on "DELL U2720Q")
 warn  garden     no garden events seen (commit-garden v1.1 not running?)  |  ok  garden  glance off (garden_glance = false)
 ok    window     osascript Terminal.app: x=120 y=80 w=900 h=600
 warn  window     unknown (wayland): using plant_side = right
+warn  window     no consent for this terminal app yet: run `goblin doctor` in a foreground terminal
 ok    direction  right (plant is 1140 px to the right of this window)
 ```
 

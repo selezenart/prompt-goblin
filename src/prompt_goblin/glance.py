@@ -93,11 +93,13 @@ def read_garden(path, cursor, seen_ts=None):
     if not ok:
         return None, [ino, size]
     if cursor[0] != ino or size < cursor[1]:
-        if seen_ts is None or isinstance(seen_ts, bool) or not isinstance(seen_ts, (int, float)):
+        if (seen_ts is None or isinstance(seen_ts, bool) or not isinstance(seen_ts, (int, float))
+                or seen_ts <= 0):  # 0.0 = no history: never replay old events
             return None, [ino, size]
         cursor = [ino, 0]  # trimmed: re-read the new file, dropping what was already seen
     else:
         seen_ts = None
+    floor = s.st_mtime - _DAY  # trim re-read: events older than a day before the trim never replay
     off = cursor[1]
     if off == size:
         return None, [ino, size]
@@ -130,7 +132,7 @@ def read_garden(path, cursor, seen_ts=None):
         got = _parse(raw.decode("utf-8", "replace"))
         if got is not None and seen_ts is not None:
             t = _iso_epoch(got["ts"])
-            if t is None or t <= seen_ts:
+            if t is None or t <= seen_ts or t < floor:
                 got = None
         if got is not None:
             latest = got
@@ -147,7 +149,7 @@ def side_for(win, gx, gy, plant_side, now=None):
     try:
         if now is not None:
             wts = _coord(win.get("ts"))
-            if wts is None or now - wts > _DAY:
+            if wts is None or not (-300 <= now - wts <= _DAY):  # missing, stale, or from the future
                 return default
         wx, ww = _coord(win.get("x")), _coord(win.get("w"))
         gx = _coord(gx)

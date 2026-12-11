@@ -68,11 +68,22 @@ def mac(monkeypatch, prog="Apple_Terminal"):
 
 
 def cache_file(tmp_path):
-    return tmp_path / "state" / "prompt-goblin" / "win" / "ttys003.json"
+    return tmp_path / "state" / "prompt-goblin" / "win" / "tty-ttys003.json"
 
 
 def consent_file(tmp_path):
     return tmp_path / "state" / "prompt-goblin" / "win" / "consent.json"
+
+
+def test_tty_named_consent_cannot_overwrite_consent_file(stubs, monkeypatch, tmp_path):
+    linux(monkeypatch)
+    monkeypatch.setenv("WINDOWID", "123")
+    cf = consent_file(tmp_path)
+    cf.parent.mkdir(parents=True)
+    cf.write_text(json.dumps({"Apple_Terminal": "ok"}))
+    winpos.locate("/dev/consent")
+    assert json.loads(cf.read_text()) == {"Apple_Terminal": "ok"}
+    assert (cf.parent / "tty-consent.json").exists()
 
 
 # ---------- pure parsers ----------

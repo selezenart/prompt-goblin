@@ -67,3 +67,13 @@ def test_grid_covers_every_branch_and_display(tmp_path):
     assert any(c["expect"]["badge"] is not None for c in cases)
     assert any(c["expect"]["changed"] for c in cases)
     assert any(not c["expect"]["changed"] for c in cases)
+
+
+def test_grid_classify_results_equal_all_branches(tmp_path):
+    from prompt_goblin import mood
+    from prompt_goblin.state import DEFAULT_CONFIG
+    cfg = mood.Cfg.from_dict(DEFAULT_CONFIG)
+    d = payload(export(tmp_path / "a.js"))
+    got = {mood.classify(mood.Cmd(c["cmd"]["exit_code"], c["cmd"]["w1"], c["cmd"]["w2"], c["cmd"]["rmrf"]), cfg)
+           for c in d["cases"] if c["cmd"]}
+    assert got == {"panic", "sad", "love", "happy", "ok"}

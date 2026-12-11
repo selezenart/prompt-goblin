@@ -2,7 +2,7 @@
 
 A tiny goblin that lives in your shell prompt. It reacts to what you do in the terminal: it's happy when commands succeed, sulks on non-zero exit codes, panics at norminette errors, and falls asleep when you leave it alone. It is almost useless, and that is the point.
 
-Part of the "useless friends" set (prompt-goblin, commit-garden, campfire). Each is a separate repo and works on its own. prompt-goblin is the one that **writes** events; commit-garden can **read** them.
+Part of the "useless friends" set (prompt-goblin, commit-garden, campfire). Each is a separate repo and works on its own. prompt-goblin **writes** command and mood events, which commit-garden can **read**; from v1.1 commit-garden also writes `garden` events (`stage`, `health`, `change`, `x`, `y`, `screen`), which prompt-goblin reads for the glance (§6, rev. 2.3).
 
 > **Rev. 2.3 (2026-12-11)** owner decision D1 on design v1.1: the `garden` row in §6 gets `change`, `x`, `y` and `screen` so the goblin can glance toward the plant widget (T22). Still `v:1`: readers skip unknown fields. **§6 changed: copy it into the commit-garden and campfire SOWs (T25).**
 >
@@ -255,7 +255,7 @@ prompt-goblin/
 2. bash hook (bash-preexec), `goblin record`, state, decay, idle (zsh live sleep, snort in both shells).
 3. Shared event log (permissions, locked trim) plus commit and norminette detection.
 4. Config and its cache, `doctor`, tests (pty hooks), CI, README.
-5. (v1.1) Optional per-repo git hook, `goblin norm` wrapper for error counts, garden glyph in the prompt from `garden` events.
+5. (v1.1) Optional per-repo git hook, `goblin norm` wrapper for error counts, goblin glance toward the plant widget from `garden` events (`change`, `x`, `y`, `screen`; no garden glyph in the prompt).
 
 ## 14. Risks
 
