@@ -49,10 +49,19 @@ def _iso_epoch(s):
         return None
 
 
+_COORD_MAX = 1e9    # no screen is this big; also keeps huge ints out of float math
+
+
 def _coord(x):
     if isinstance(x, bool) or not isinstance(x, (int, float)) or x != x or x in (float("inf"), float("-inf")):
         return None
     return x
+
+
+def _pos(v):
+    """A screen coordinate from the log: finite, and not absurdly large."""
+    v = _coord(v)
+    return v if v is not None and abs(v) <= _COORD_MAX else None
 
 
 def _parse(line):
@@ -69,7 +78,7 @@ def _parse(line):
     data = obj.get("data")
     if not isinstance(data, dict) or data.get("change") not in _CHANGES:
         return None
-    return {"change": data["change"], "x": _coord(data.get("x")), "y": _coord(data.get("y")),
+    return {"change": data["change"], "x": _pos(data.get("x")), "y": _pos(data.get("y")),
             "ts": _safe_ts(obj.get("ts"))}
 
 

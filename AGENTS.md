@@ -30,7 +30,7 @@ Deliberate break from ICM layout: product code lives at the repo root, not in `0
 
 - 00_brief: SOW rev. 2.3 approved by owner, 2026-12-11 (rev. 2.2: 2026-12-09).
 - 01_architecture: approved 2026-12-09 (`01_architecture/output/check.md` = pass).
-- 02_build: rounds 1-3 and 5-10 merged to `main` (#1, #3-#9). Round 4 (T08 timing gate) deferred by owner 2026-12-10. Round 11 (v1.1: T22a, T22c, T22d, T22e, T24a) on `build/round-11`: reviewed (2 fix rounds, APPROVED) + tested: pass. Next: round 12 = T22f (wire the glance), demo repo + T24c/T24d; commit-garden writes `garden` events on its branch `feature/v1.1-garden-events` (T22b, T25 done there; integration 8/8). Owner: campfire SOW §6 copy, T21, T02/T08 on a 42 machine. Later: T26. Known broken link: `docs/goblin.gif`.
+- 02_build: rounds 1-3 and 5-11 merged to `main` (#1, #3-#11). Round 4 (T08 timing gate) deferred by owner 2026-12-10. Round 12 (T22f: glance wired into prompt, record, doctor, hooks) on `build/round-12`: reviewed (1 fix round, APPROVED) + tested: pass. Demo repo `prompt-goblin-demo` (T24b) exists; T24c/T24d on its branch `build/t24-sprites-engine`: APPROVED. Next: round 13 = T24e (demo page); owner: T22g (glance check by eye). Owner: campfire SOW §6 copy, T21, T02/T08 on a 42 machine. Later: T24f, T24g, T26. Known broken link: `docs/goblin.gif`.
 
 ## The one rule
 

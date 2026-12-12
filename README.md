@@ -116,12 +116,24 @@ File: `${XDG_CONFIG_HOME:-~/.config}/prompt-goblin/config.toml`. Changes take ef
     events = true            # set false to stop writing the shared log
     color = true
     show_exit_badge = true
+    garden_glance = true     # false: no log tail read, no window lookups
+    plant_side = "right"     # "left" or "right": where the goblin looks when the window position is unknown
 
 Environment: `GOBLIN_PLACEMENT=default|none` (set before the `eval`), `NO_COLOR` turns colour off, `USELESS_FRIENDS_EVENTS` moves the event log.
 
+## Garden glance
+
+When commit-garden (v1.1 or newer) grows or wilts its plant, it writes a `garden` event to the shared log. The next time you run a command, the goblin looks toward the plant for one prompt: happy (`( ^ v ^)`) when it grew, worried (`( o ~ o)`) when it wilted, plain otherwise. Then the usual mood comes back. A snort, a sad face or a panic comes first, and the glance waits for the next calm prompt.
+
+- Left or right is worked out from where your terminal window is and where the plant is. When the window position is unknown, the goblin looks to `plant_side` (`"right"` by default).
+- Privacy: nothing leaves your machine. Window positions stay in the 0700 state folder, and the only new thing a hook passes to goblin is your terminal device name (for example `/dev/ttys003`), which `ps` already shows.
+- Window lookup is local only (`osascript` on macOS, `xdotool` or `xwininfo` on X11). It falls back to `plant_side` on Wayland, WSL, over ssh and inside tmux or screen.
+- On macOS, run `goblin doctor` once in a normal terminal window. macOS asks whether the terminal may control itself (Automation); allow it. Until then the goblin uses `plant_side`, and it never shows that dialog from a prompt.
+- `goblin doctor` prints three lines (`garden`, `window`, `direction`) that tell you what it found. Set `garden_glance = false` to turn the whole feature off.
+
 ## Privacy
 
-- No process ever gets your full command line, because other users on a shared machine can read it. Only the exit code, the first word, the second word (only for `git commit` and `git push`) and whether `rm` had both `-r` and `-f` leave the shell. After a "command not found" (127) not even the words are sent.
+- No process ever gets your full command line, because other users on a shared machine can read it. Only the exit code, the first word, the second word (only for `git commit` and `git push`), whether `rm` had both `-r` and `-f`, and the name of your terminal device (`/dev/ttys003`, used to find your window) leave the shell. After a "command not found" (127) not even the words are sent.
 - `command` events keep only the first word (`make`, `git`), never arguments, and `null` after exit 127.
 - Commit subjects are logged. Set `log_commit_messages = false` to log `null` instead.
 - The event log is mode `0600` in a `0700` folder. State and config folders are `0700` too.
@@ -138,6 +150,7 @@ Environment: `GOBLIN_PLACEMENT=default|none` (set before the `eval`), `NO_COLOR`
 - On NFS homes (common at 42), log lines from shells writing at the same moment may rarely interleave. Readers skip malformed lines.
 - Commands the shell doesn't know by name (`./a.out`, a typo, a password typed by mistake) are logged with `name: null`. Their exit code still sets the mood.
 - The commit event reads the commit hash and message in the background, after your prompt is back. If you move `HEAD` again within a moment (`git commit --amend`, a checkout, the next commit), the event can name that newer commit.
+- The garden glance can miss the first garden event when there is no cursor yet and no event log yet (for example with `events = false`).
 - `goblin ...` commands never trigger a snort or change the mood by themselves.
 - With `ignoreboth` or `ignorespace` in `HISTCONTROL` (bash), running the exact same command twice in a row sends an empty name the second time, because it looks like a command typed with a leading space. The mood still works. When the goblin cannot tell (a `PROMPT_COMMAND` that reloads history, or `HISTCONTROL` switched on after the `eval`), it also sends no name: your privacy wins over the love/snort triggers.
 - The goblin never changes `HISTCONTROL`: it turns off the part of bash-preexec that does, so a leading space still keeps a command out of your history. Set `HISTCONTROL` wherever you like.

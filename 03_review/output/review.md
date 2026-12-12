@@ -1,114 +1,94 @@
-# Review: round 11 (T22a, T22c, T22d, T22e, T24a)
+# Review: round 12 (T22f; T24c, T24d in prompt-goblin-demo)
 
-Branch `build/round-11`, diff `origin/main...HEAD` (673e8fc). Reference: `01_architecture/output/design-v1.1.md` (approved, §F), `tasks.md` Milestone 5, SOW rev. 2.3.
+A = prompt-goblin `build/round-12`, B = prompt-goblin-demo `build/t24-sprites-engine`, both `git diff origin/main...HEAD` (95f5fd9, 43c0849). Reference: `01_architecture/output/design-v1.1.md`, `tasks.md` Milestone 5, `00_brief/design-goblin.md`.
 
-**Verdict: CHANGES NEEDED** (1 blocker, 6 should-fix, 6 nit)
+**Verdict: A CHANGES NEEDED (0 blocker, 2 should-fix, 5 nit). B APPROVED (0 blocker, 0 should-fix, 1 nit).**
 
-Targeted tests run in the foreground: `test_glance, test_glance_faces, test_winpos, test_export_moods, test_hotpath, test_state, test_config, test_faces, test_mood`: 300 passed. A fresh export written to the scratchpad is byte-identical to the committed `02_build/output/goblin-moods.js`. `_tools/links.py`: only the known `docs/goblin.gif` is broken.
+Both should-fix findings are missing or empty tests. No wrong behaviour was found in the prompt path.
 
-What is fine: `glance.py` imports only `os`/`json`, and the unchanged-file case is one `stat` with no `open` (tested). A FIFO or device in place of the log is never opened, because its size is 0. Hostile JSON (deep nesting, NaN/inf, bools, huge ints) is caught or nulled. winpos uses argv lists, `stdin=DEVNULL`, one 2 s shared deadline, `start_new_session` + `killpg`, and passes the tty to osascript only as an argument (the script is a constant). The cache dir is 0700 and files are 0600 via `atomic_write_json`. Nothing leaves the machine. Old state files and old `config.cache.json` files (missing keys, so they get recompiled) still load. Export is deterministic, and the stale-file test message says "re-export ... and copy into the demo". The SOW §6 `garden` row matches design A.1 word for word.
+Run for this review:
+- A: `test_r11_glance_e2e, test_hotpath, test_r2_extra, test_status_doctor, test_glance, test_winpos, test_export_moods`: 167 passed. Full suite not run. No real `osascript` was run; doctor was probed with a fake `winpos.locate`.
+- B: `node --test`: 47 passed (Node 24). All seven sprites were rendered and looked at.
 
-## Findings (most severe first)
+## A. prompt-goblin (T22f)
 
-1. **blocker** `src/prompt_goblin/winpos.py:213-214` and `:279-286`: macOS consent is stored per tty and is not tied to the terminal app.
-   - Problem 1: `consent: "ok"` lives in `win/<ttykey>.json`, and `_locate_mac` trusts it for whatever `TERM_PROGRAM` is current. macOS reuses tty names. A `ttys003` cache granted by `doctor` in Terminal.app therefore lets a later background `record` in iTerm2 on `ttys003` run `tell application "iTerm2"`, which can show the Automation consent dialog from a background job. That breaks A.2 ("a background job must never pop up a dialog").
-   - Problem 2: in the other direction, consent given once by `goblin doctor` only covers the one tty where doctor ran. Every other tab or window stays on the fallback, so on macOS the feature effectively works in one tab.
-   - Fix: keep consent per target app, not per tty, e.g. `<state_dir>/win/consent.json` = `{"Apple_Terminal": "ok", "iTerm.app": "ok"}` (0600). Check it in `_locate_mac` against the current `prog`, and clear only that app's entry on a foreground -1743.
-   - Tests: Terminal consent does not unlock iTerm2 on the same tty; consent from tty A unlocks background osascript for tty B with the same app.
-2. **should-fix** `src/prompt_goblin/glance.py:82-97` (+ `tests/test_glance.py:134-149`): `side_for` ignores how old the cached window is.
-   - Design A.4 says to ignore a cached window older than 24 h, and A.8 asks for "a stale cache" row in the `side_for` table. `side_for` has no `now`/`ts` input, and there is no such test. T22f would have to remember this on its own.
-   - Fix: take `now` (or `max_age`) and return `plant_side` when `win.get("ts")` is missing or older than 86400 s (`_DAY` is already defined and unused). Add the stale row and a `method: None` row to the table.
-3. **should-fix** `src/prompt_goblin/winpos.py:18` / `:272` (doctor path): on macOS, the first foreground osascript usually blocks on the Automation consent dialog.
-   - The 2 s deadline then kills osascript while the dialog is still open. Doctor reports `error`, no consent is recorded, and the user has to click Allow and run `goblin doctor` again. Design E only lists "may ask", but this makes the first run fail every time.
-   - Fix: let `locate(tty, foreground=True)` use a longer deadline for osascript (e.g. 30 s). Keep 2 s for the background. At minimum, return a reason T22f can print as "allow the dialog, then run `goblin doctor` again".
-4. **should-fix** `src/prompt_goblin/winpos.py:126-128`: `universal_newlines=True` decodes with strict errors.
-   - Invalid UTF-8 in tool output, e.g. a window title set by any program's escape sequences that `xwininfo` prints on its first line, raises `UnicodeDecodeError` from `communicate()`. The broad `except` in `locate` turns that into `reason: error` instead of trying the next tool, and the child is never reaped.
-   - Fix: `encoding="utf-8", errors="replace"` instead of `universal_newlines=True`. Add a test with a stub that prints a `\xff` byte in the xwininfo title.
-5. **should-fix** `src/prompt_goblin/glance.py:30-33`: `change` and `ts` are any string, up to about 4 KB, from a shared log that other programs write.
-   - They are stored in `state.json` and will be printed by `doctor`'s `garden` line (A.6, T22f). That allows terminal escape sequences from a hostile or garbled line, plus state bloat.
-   - Fix: in `_parse`, map `change` to `grow`/`wilt`/`replant`/`other`. Keep `ts` only if it is short (≤ 40 chars) and printable ASCII, else `""`. Mirror the same bounds in `state.load_state` (`state.py:157-159`).
-6. **should-fix** `src/prompt_goblin/glance.py:65-71`: when the 8 KB window starts after the cursor, the first line is always dropped, even when `start` falls exactly on a line start.
-   - That first line is then complete and may be the only `garden` event.
-   - Fix: drop the first line only when the byte at `start - 1` is not `\n`. One extra `os.pread`, or read from `start - 1` and check `buf[0]`. Add a test with the garden line starting exactly at `size - 8192`.
-7. **should-fix** `02_build/output/`: there is no implementer note for T22c, T22d, T22e or T24a.
-   - `03_review/CONTEXT.md` lists `../02_build/output/T*.md` for this round as input. Deviations and decisions (e.g. the reason `"denied"` for "no consent yet", `garden_seen_ts` as float) are not recorded anywhere.
-   - Fix: add `T22c.md`, `T22d.md`, `T22e.md`, `T24a.md`.
-8. **nit** `src/prompt_goblin/winpos.py:213-214`: "no foreground consent yet" is reported as `reason: "denied"` and cached for 24 h. `doctor`/`status` then cannot tell it apart from a real -1743. Use a separate reason such as `no-consent`, add it to the A.2 reason list, and decide its TTL explicitly.
-9. **nit** `src/prompt_goblin/winpos.py:258-268`: `locate()` does not validate `tty` itself. Only `refresh_if_due` checks `ttykey`. A tty value starting with `-` would reach osascript's argv after `-e script`, where BSD getopt can read it as an option. Return `{"method": None, "reason": "error"}` early when `ttykey(tty)` is None.
-10. **nit** Interface for T22f:
-    - `state.load_state` (`state.py:160`) keeps `garden_seen_ts` only as a number and silently resets an ISO string to 0.0. `winpos._to_epoch` accepts both, and `glance` gives only an ISO `ts`. If T22f stores the event's `ts` string, `refresh_if_due` never runs.
-    - Fix: document in glance's docstring (or the T22d note) that `cmd_prompt` stores `time.time()` when it sees an event, and drop the ISO branch of `_to_epoch` (with its lazy `datetime` import), or test the contract both ways.
-11. **nit** `src/prompt_goblin/glance.py:46-51` (design A.3 gap): `events.maybe_trim` replaces the log with `os.replace` (new inode) about once per 2,000 lines, roughly daily per SOW §6. A garden event written between the last prompt and a trim is then skipped by the "inode changed → jump to end" rule. This follows the design but is a silent loss. Accept it and note it in the design, or on an inode change scan only the last 8 KB for a `garden` line newer than the pending one.
-12. **nit** `tests/test_export_moods.py:49-70`: the "every classify branch" check (B.2 item 2) is only checked indirectly through command coverage. Assert the set of `mood.classify(...)` results over the grid against the full branch list, so a new branch without a grid row fails.
-13. **nit** `00_brief/SOW.md:9-11`: the rev. 2.3 entry sits between rev. 2 and rev. 2.2, and the unquoted blank line after it splits the blockquote. Move it to the top (newest first) with a `>` separator. Lines 5 ("prompt-goblin is the one that writes events") and 258 ("garden glyph in the prompt", a non-goal in design v1.1) now contradict v1.1. `AGENTS.md` "Current state" still says SOW rev. 2.2.
+1. **should-fix** `src/prompt_goblin/cli.py:35` (`_events_path`) and `:44` (`_tty_key`): no test pins the copied rules to their originals.
+   - Both copies are needed (`events` and `winpos` are forbidden on the hot path), but if `events.events_path` changes, the prompt silently reads another file and the glance stops working. Every test sets `USELESS_FRIENDS_EVENTS`, so the `XDG_DATA_HOME` and `~/.local/share` branches of the copy are never run.
+   - The events paths are equal today in the four environments probed (override, relative `XDG_DATA_HOME`, empty `XDG_DATA_HOME`, nothing set).
+   - The tty rules already differ slightly: `_tty_key` accepts non-ASCII letters and digits (`isalnum`) and caps the length at 64; `winpos.ttykey` is ASCII only with no cap. Harmless for real ttys.
+   - Fix: a parametrised test `cli._events_path() == events.events_path()` over those environments, and `cli._tty_key(t) == winpos.ttykey(t)` for `/dev/ttys003`, `/dev/pts/4` and the hostile values. Restrict `_tty_key` to ASCII (`c.isascii() and c.isalnum()`).
+2. **should-fix** `tests/test_r11_glance_e2e.py:252` and `:271`, `test_doctor_shows_last_garden_event_sanitized` and `test_doctor_direction_uses_cached_window`: neither tests what its name says.
+   - The sanitizing test writes the hostile line first and a clean `wilt` after it. Doctor prints only the newest event, so the hostile `ts` is never a candidate for output, and the test would pass with all sanitizing removed. The code itself is right: with only the hostile line, doctor prints "time unknown".
+   - The direction test has no window and no cache, so it checks the `plant_side` default. The successful window path of `_doctor_window` (the `x= y= w= h=` row and "plant is N px to the left/right") has no test at all. It gave the right output in the probe.
+   - Fix: make the hostile line the last one; monkeypatch `winpos.locate` and `os.ttyname` and assert the window row and the left and right direction rows.
+3. **nit** `src/prompt_goblin/cli.py:635`, `_doctor_window` (`px = abs(...)`): a huge integer `x` in the log (e.g. 400 digits) raises `OverflowError`, although the docstring says "Never raises".
+   - Both rows become "could not run", and because `rows["r"]` was never stored, `winpos.locate` runs twice (confirmed; on macOS each call may wait up to 60 s). `x = 1e300` prints about 300 digits in the direction row. The prompt is not affected: `side_for` catches it.
+   - Fix: compute the direction row in a `try` that falls back to `plant_side`, and pass it through `_clean` too.
+4. **nit** `src/prompt_goblin/cli.py:72`, `_apply_glance` (`if cur is not None`): the known open gap. With no cursor and no log file, the first garden event can be skipped.
+   - Accepted for this round: it can lose one event, once, per new log. With `events = false` it is certain rather than rare, because commit-garden then creates the log and its first event is always skipped.
+   - Fix later: when the file is missing and there is no cursor, save `[0, 0]`, and let `read_garden` treat exactly that as "read from the start".
+5. **nit** `src/prompt_goblin/cli.py:579`, `_chk_garden`: only the last 64 KB of the log are searched, so after a few hundred commands a working setup gets "no garden events seen (commit-garden v1.1 not running?)". Fix: say "no recent garden events" when the file is larger than the tail.
+6. **nit** `src/prompt_goblin/cli.py:581`, `_chk_garden`: design A.6 shows the monitor name (`on "DELL U2720Q"`), which is not printed. Dropping it is safe (untrusted text). Fix the design line, not the code.
+7. **nit** `README.md:136`, "Privacy", first bullet: "Only the exit code, the first word, ... leave the shell" is no longer complete, since the tty name is passed too. The "Garden glance" section says so; add it here as well.
 
-## Interfaces T22f must wire (checked, consistent unless noted above)
+### Checked, no finding
+- Hot path: `prompt` imports `glance` (os/json) only on real commands with the glance on; `winpos`, `subprocess` and `events` stay out. An unchanged log costs one `stat` (unit test makes `open` fail).
+- Consent: `prompt` has no route to `osascript`. `record` calls `refresh_if_due`, which uses `foreground=False` and needs stored consent for the current `TERM_PROGRAM`. Only `doctor` runs in the foreground.
+- Precedence: the glance shows only over ok/happy/love and is consumed once. Snort, sad and panic postpone it. Empty Enter, `goblin` commands and signal exits neither read nor consume. Mood and decay are untouched.
+- A hostile `--tty` cannot leave the `win/` folder. Both hooks quote `--tty`. bash keeps only `/dev/*`, forks `tty` once at load, and uses no bash 4 syntax; the e2e cases pass with the system `/bin/bash`.
+- AC8: the only new argv content is the tty. The widened allowlist in `tests/test_r2_extra.py` accepts only `/dev/...`.
+- README: config keys, faces, fall-back cases and the macOS `goblin doctor` step match the code.
 
-- `glance.read_garden(path, cursor) -> (None | {"change","x","y","ts"}, [ino, off] | None)`. `None` cursor when the log is missing. This matches `state` validation of `glance` and `garden_cursor`.
-- `mood.glance_display(display, change, side) -> (key, consumed)`. Keys exist in `faces.FACES`.
-- `glance.side_for(win, gx, gy, plant_side)`: `win` is the dict from `winpos.read_cache(tty)` (finding 2: no age check).
-- `winpos.refresh_if_due(tty, cfg_dict, st_dict)` and `winpos.locate(tty, foreground=True)`. Both never raise.
+## B. prompt-goblin-demo (T24c, T24d)
+
+8. **nit** `sprites.js:18-19`, `sleepy`: the "z" does not read as a z.
+   - Its three rects at (12,3)-(14,5) are drawn over the corner of the head and the right ear, so it looks like a grey patch. The spec's "a z at (12,3), size 3" may mean SVG text with its baseline at y=3, i.e. above the head.
+   - Fix: move it up to rows 0-2 (`[12,0,3,1] [13,1,1,1] [12,2,3,1]`), clear of head and ears, and note it in `design-goblin.md`. The owner's eye decides.
+
+### Checked, no finding
+- `engine.js` matches `mood.py` branch by branch (`classify`, `badge_for`, `step`, `force`, config validation) and passes every exported case. Faces, defaults and signal exits all come from `goblin-moods.js`, which is byte-identical to the export in prompt-goblin.
+- The `rm` flag scan matches the bash hook's forms, including separators and `--`.
+- Sprite rects and colours match `design-goblin.md` and design B.3 for all seven moods.
+- `renderGoblin` inserts only static table values. The mood name is used only after an own-property check, so `__proto__` and unknown keys give the `ok` sprite.
+- No `fetch`, modules, storage or external URLs (only the SVG namespace). Plain scripts on `window`, so `file://` is fine. There is no page to open in a browser until T24e.
+
+Both diffs: no real names, private emails or local paths; commits use the GitHub handle and noreply address.
 
 ## Re-review (fix round 1)
 
-Commit b720f16, checked with `git diff HEAD~1 HEAD` and `git diff origin/main...HEAD`. Targeted tests in the foreground (`test_glance, test_winpos, test_r11_extra, test_state, test_hotpath, test_export_moods`): 186 passed. The test_r11_extra conflicts from the notes are resolved (the hang test now monkeypatches `FOREGROUND_MAC_TIMEOUT`, not weakened).
+Scope: part A only, `git diff HEAD~1 HEAD` (6dded3a). This section replaces the part A verdict at the top.
 
-**Verdict: CHANGES NEEDED** (0 blocker, 2 should-fix, 4 nit open)
+**Verdict: A APPROVED (0 blocker, 0 should-fix, 3 nit).**
 
-### Status of round-11 findings
+Run: `test_r11_glance_e2e, test_glance, test_hotpath, test_status_doctor`: 131 passed. Full suite not run.
 
-| # | Sev | Status | Note |
-|---|---|---|---|
-| 1 | blocker | fixed | `win/consent.json` keyed by TERM_PROGRAM (`winpos.py:185-212`), set only by a successful foreground osascript, cleared per app on a foreground -1743. Background checks the current `prog` (`:243`). Tests cover same tty/other app and other tty/same app. |
-| 2 | should-fix | fixed | `side_for(..., now=None)` returns the default for missing or >24 h `ts`; stale-cache test added. See new nit N3 (future ts). |
-| 3 | should-fix | fixed | `FOREGROUND_MAC_TIMEOUT = 60.0` for foreground macOS only; background and Linux keep 2 s. |
-| 4 | should-fix | fixed | `encoding="utf-8", errors="replace"`; invalid-UTF-8 xwininfo test added. |
-| 5 | should-fix | fixed | `change` restricted to grow/wilt/replant (unknown is dropped, stricter than suggested, fine); `ts` ≤40 printable ASCII; mirrored in `state.load_state`. |
-| 6 | should-fix | fixed | One extra byte read at `start-1`; first line kept when it is `\n`. Logic and returned cursor checked. |
-| 7 | should-fix | fixed | T22c/T22d/T22e/T24a notes present. |
-| 8 | nit | fixed in code | New `no-consent` reason with 60 s TTL. Design A.2 not updated (see N2). |
-| 9 | nit | fixed | `locate()` returns `error` for an invalid tty (see N4). |
-| 10 | nit | fixed | ISO branch of `_to_epoch` dropped; float-epoch contract documented in `state.py` and the glance docstring. |
-| 11 | nit | fixed, with a new issue | Trim re-read via `seen_ts` implemented; see N1. |
-| 12 | nit | open | `tests/test_export_moods.py` unchanged; the classify-branch set is still only checked through commands. |
-| 13 | nit | partly fixed | Rev. 2.3 entry moved to the top, blockquote joined. Still open: `00_brief/SOW.md:5` ("prompt-goblin is the one that writes events") and `:258` ("garden glyph in the prompt") contradict v1.1; `AGENTS.md:31` still says SOW rev. 2.2. |
+| Finding | Status |
+|---|---|
+| 1 duplicated rules not pinned | fixed: both copies are compared with their originals (5 environments, 25 tty values); `_tty_key` is ASCII only |
+| 2 doctor tests that tested nothing | fixed: the hostile line is the newest; the window row and both direction rows are asserted |
+| 3 huge coordinate in doctor | fixed: dropped in `glance._parse` (above 1e9); `locate` runs at most once per doctor run |
+| 4 first event skipped with no cursor and no log | accepted, now in README "Known gaps" |
+| 5 "no garden events seen" wording | fixed in code, see nit R2 |
+| 6 monitor name in design A.6 | fixed |
+| 7 README privacy bullet | fixed |
 
-### New findings (most severe first)
+### The change to `tests/test_r5_e2e.py`
 
-- **N1 should-fix** `src/prompt_goblin/glance.py:96-98` and `:131-134`: after a trim, old garden events replay when `seen_ts` is the default `0.0`.
-  - `DEFAULT_STATE["garden_seen_ts"]` is `0.0`, a valid number, so the re-read branch runs and accepts every event in the new file's last 8 KB with any `ts` > 1970. A user who never took a glance (e.g. events that were all before the first-run jump to end) gets a glance from a days-old event after the next trim. Reproduced: a `wilt` event dated 10 days ago, cursor past it, then `os.replace` with a tail that still holds it → `read_garden(p, cur, 0.0)` returns that `wilt`.
-  - The same happens with any old `seen_ts` when the trimmed tail holds events that the cursor already passed but that were never "taken" (e.g. while `garden_glance` was off), so the re-read accepts events of any age.
-  - Fix: treat `seen_ts <= 0` as "no seen_ts" (jump to end), and also drop re-read events older than a bound (e.g. older than the old file's last read; simplest: `t < now - SOME_WINDOW` such as 1 h, since trims happen right after a write). Add a test: default `0.0` plus trim does not replay an event the cursor already passed.
-- **N2 should-fix** `01_architecture/output/design-v1.1.md:71-80`, `:95`, `:105`: the design still describes the old behaviour that T22f and T25 will build from.
-  - A.2 says consent is recorded in the per-tty cache (`"consent": "ok"`, cache content lists `consent`), a 2 s total timeout for every subprocess, and no `no-consent` reason. A.3 has `read_garden(path, cursor)` without `seen_ts` and `side_for` without `now`. Only the implementer notes record the change.
-  - Fix (architect): update A.2 (per-app `win/consent.json`, foreground macOS 60 s, reasons `no-consent` 60 s / `denied` 24 h, cache without `consent`) and A.3 (`seen_ts`, `now`, `change` whitelist, `ts` bounds).
-- **N3 nit** `src/prompt_goblin/glance.py:150`: a window `ts` in the future is accepted forever (`now - wts` negative). `winpos._fresh` already rejects ages below -5 s; use the same bound here (`not (-5 <= now - wts <= _DAY)`).
-- **N4 nit** `src/prompt_goblin/winpos.py:303`: `str(tty).startswith("-")` is dead code, since `ttykey` already requires `^/dev/`. Separately, a tty `/dev/consent` gives ttykey `consent`, so its cache file is `win/consent.json` and `_write_cache` would overwrite the consent file (it can only remove consent, never grant it). Keep the consent file outside the ttykey namespace, e.g. `<state_dir>/win-consent.json` or a name with a character `_TTY_RE` cannot produce, and drop the dead check.
+**It does not hide a real product bug in what these tests check.** `R()` waits for a new probe line, not for a particular face, and the probe is written by the shell once per prompt, after the goblin has set its segment. If that new line has the wrong face, the test still fails.
 
-## Re-review (fix round 2)
+Checked with scratch tests (not committed), on `/bin/bash` and zsh:
+- Goblin made to treat the command after `goblin sleep` as a `goblin` command (gives the same symptom, sleepy instead of snort): the new test fails in both shells.
+- `goblin prompt` made to fail on that command (empty segment): the new test fails in both shells.
+- Forced race in bash (one stray prompt marker, `goblin prompt` slowed by 1.5 s): the old `R()` reads the old sleepy line, the new `R()` reads snort. This is exactly the reported symptom, so the test race is a sufficient explanation. It is not proof that this is what happened in the failed runs, because the stray marker was injected.
 
-Commit b404f96, checked with `git diff HEAD~1 HEAD`. Targeted tests in the foreground (`test_glance, test_winpos, test_r11_extra, test_export_moods, test_hotpath`): 177 passed.
+`idle_minutes=1` is also safe, and makes the test stricter: with 3 s, a slow run could get snort from the idle gap alone; now snort can only come from waking after `goblin sleep`. The idle gap itself is still tested at 3 s by the `ac5` tests.
 
-**Verdict: APPROVED** (0 blocker, 0 should-fix, 3 nit open)
+What it does loosen: a prompt up to 5 s late no longer fails here. These tests never set a speed limit; `test_hotpath` covers the hot path.
 
-### Status of open findings
+### Nits
 
-| # | Sev | Status | Note |
-|---|---|---|---|
-| N1 | should-fix | fixed | `glance.py:96-97` treats `seen_ts <= 0` as no history (jump to end); `:102,135` drops re-read events older than `st_mtime - 24 h`. Tests cover default `0.0`, an old event with an old `seen_ts`, and a recent event that is still read. |
-| N2 | should-fix | fixed | Design A.2/A.3/A.4/A.6 now describe per-app `win/consent.json`, the 60 s foreground timeout, `no-consent`, `seen_ts`, `now`, the `change` whitelist and `ts` bounds. Two small leftovers, see R2-1 and R2-2. |
-| N3 | nit | fixed | `glance.py:152` accepts `-300 <= now - ts <= 24 h`; future-ts test added. |
-| N4 | nit | fixed | tty caches are `win/tty-<key>.json` (`winpos.py:158`), so `/dev/consent` cannot reach `win/consent.json` (test added); dead `-` check removed. |
-| #12 | nit | fixed | `test_grid_classify_results_equal_all_branches` checks that the grid hits all 5 classify branches. |
-| #13 | nit | fixed | SOW `:5` and `:258` match v1.1; AGENTS.md says rev. 2.3. |
+- **R1 nit** `tests/test_r5_e2e.py:145` (`R`): when no new probe line comes within 5 s, `R` returns silently and `last()` gives the old line. Where two steps in a row expect the same face (zsh `goblin pet` then `goblin feed`, both love), a missing prompt would pass. This gap existed before the change. Fix: `assert len(probes(s)) > n, "no new prompt after %r" % line` after the loop.
+- **R2 nit** `01_architecture/output/design-v1.1.md:170`: still shows the old text "no garden events seen"; the code now says "no garden events in the last part of the log". Fix the design line.
+- **R3 nit** `tests/test_r11_glance_e2e.py:290`, `test_doctor_huge_coordinate_and_locate_once`: it calls `_doctor_window` once, so `len(calls) == 1` is always true, and the "run once" logic in `cmd_doctor` is not tested. Fix: make `locate` raise, call `cmd_doctor()`, and assert one call and two "could not run" rows.
 
-### Judgement on the two choices you asked about
-
-- **300 s future allowance (N3).** Acceptable. The window cache is written and read by the same host, so the only skew is a clock step (NTP, sleep/wake). 300 s tolerates that, and a bad future `ts` only picks the wrong side for one glance. It is looser than `winpos._fresh` (-5 s), but the two checks protect different things (refresh vs use), so no change is needed.
-- **Trim re-read floor = file mtime - 24 h (N1).** Acceptable. The trim rewrites the file, so its mtime is the trim time or later. Later appends only move the floor forward, which drops more, never less. Any replay is bounded to 24 h, the same window `side_for` uses. Leftover, not a finding: an event the cursor passed while `garden_glance` was off, but newer than `seen_ts` and less than 24 h old, can still show once after a trim. The effect is cosmetic and bounded.
-
-### New findings (nits only)
-
-- **R2-1 nit** `01_architecture/output/design-v1.1.md` A.2 "Cache:" line still says `<state_dir>/win/<ttykey>.json`; the code now writes `win/tty-<ttykey>.json` (`winpos.py:158`). Fix: change the path and add that the `tty-` prefix keeps tty caches apart from `win/consent.json`.
-- **R2-2 nit** `01_architecture/output/design-v1.1.md` A.2 "A bad tty (no `ttykey`, or starting with `-`)": the `-` check was removed as dead code. Fix: "A bad tty (no `ttykey`) → `error`".
-- **R2-3 nit** `src/prompt_goblin/glance.py:78-84`: the `read_garden` docstring does not mention the `seen_ts <= 0` rule or the 24 h mtime floor (only design A.3 does). Fix: add one sentence.
+No names, private emails or local paths in the diff; the commit uses the GitHub handle and noreply address.

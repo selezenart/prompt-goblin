@@ -10,6 +10,9 @@ __goblin_loaded=1
 export GOBLIN_HOOK=1 GOBLIN_HOOK_SHELL=bash GOBLIN_SEGMENT_PLAIN= GOBLIN_LIVE_SLEEP=off:bash
 GOBLIN_SEGMENT=; __goblin_ran=; __goblin_started=; __goblin_prev=; __goblin_last=$SECONDS
 __goblin_w1=; __goblin_w2=; __goblin_rmrf=; __goblin_t0=0; __goblin_idle=0; __goblin_r=
+# This shell's terminal device, looked up once at load (never per prompt). Only a /dev path is kept.
+__goblin_tty=$(command tty 2>/dev/null) || __goblin_tty=
+[[ $__goblin_tty == /dev/* ]] || __goblin_tty=
 
 # `goblin init bash` makes bash-preexec's __bp_adjust_histcontrol a no-op, so HISTCONTROL is never
 # changed and a leading space still keeps secrets out of history. The price: for a command that
@@ -96,10 +99,10 @@ __goblin_precmd() {
     __goblin_last=$SECONDS; __goblin_apply; return $ec; fi
   __goblin_now_ms; local ms=$(( __goblin_r - __goblin_t0 ))
   if (( ec == 127 )); then __goblin_w1=; __goblin_w2=; fi   # Q1 backstop
-  ( command goblin record --exit=$ec "--w1=$__goblin_w1" "--w2=$__goblin_w2" --duration=$ms \
+  ( command goblin record --exit=$ec "--w1=$__goblin_w1" "--w2=$__goblin_w2" --duration=$ms "--tty=$__goblin_tty" \
       </dev/null >/dev/null 2>&1 & )                     # subshell: no job-control message
   __goblin_set "$(command goblin prompt --shell=bash --exit=$ec "--w1=$__goblin_w1" \
-      "--w2=$__goblin_w2" ${__goblin_rmrf:+--rmrf} --idle-s=$__goblin_idle </dev/null 2>/dev/null)"
+      "--w2=$__goblin_w2" ${__goblin_rmrf:+--rmrf} --idle-s=$__goblin_idle "--tty=$__goblin_tty" </dev/null 2>/dev/null)"
   __goblin_ran=; __goblin_last=$SECONDS; __goblin_apply
   return $ec
 }

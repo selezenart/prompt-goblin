@@ -133,11 +133,18 @@ def drain(s, secs=0.3):
 
 def R(s, line):
     """Run one line, then swallow any prompt redraw so the next command starts in sync."""
+    n = len(probes(s))
     out = s.run(line)
     try:
         s.child.expect_exact("\0never\0", timeout=0.4)
     except (pexpect.TIMEOUT, pexpect.EOF):
         out += s.child.before or ""
+    # Busy machine: a late redraw can match the marker before this line's prompt was probed. Wait for
+    # the new probe line (never for a particular face: a stale face in a new line must still fail).
+    end = time.time() + 5
+    while len(probes(s)) <= n and time.time() < end:
+        time.sleep(0.05)
+    assert len(probes(s)) > n, "no new prompt within 5 s after %r" % line
     return out
 
 
@@ -290,7 +297,7 @@ def test_bash_no_live_sleep_without_keypress(tmp_path, monkeypatch, bashbin):
 # ---------------------------------------------------------------- pet / feed / sleep
 @BASHES
 def test_bash_pet_feed_sleep_visible_on_next_prompt(tmp_path, monkeypatch, bashbin):
-    with mk(tmp_path, "bash", monkeypatch, bashbin) as s:
+    with mk(tmp_path, "bash", monkeypatch, bashbin, idle_minutes=1) as s:  # 1 min: a slow run must not count as idle
         R(s, "false")
         out = R(s, "goblin pet")
         assert "goblin" in out.lower()  # the cute line
@@ -308,7 +315,7 @@ def test_bash_pet_feed_sleep_visible_on_next_prompt(tmp_path, monkeypatch, bashb
 
 @needs_zsh
 def test_zsh_pet_feed_sleep_visible_on_next_prompt(tmp_path):
-    with mk(tmp_path, "zsh") as s:
+    with mk(tmp_path, "zsh", idle_minutes=1) as s:
         R(s, "false")
         out = R(s, "goblin pet")
         assert "goblin" in out.lower()
