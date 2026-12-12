@@ -1,38 +1,35 @@
-# Test report - round 11 (T22c, T22d, T22e, T24a)
+# Test report - round 12 (T22f, T24c, T24d)
 
 Verdict: PASS
 
-Interpreter: `.venv/bin/python` (system python3 has no pytest). All commands run in the foreground, with stub binaries only: no real osascript, X or home.
+Scope: branch `build/round-12` (prompt-goblin) and `build/t24-sprites-engine` (demo repo). Targeted runs only, as asked; the full suite was not run.
 
-## Commands and counts
+## Automated
 
-| Task | Command | Result |
+| Command | Result |
+|---|---|
+| `pytest tests/test_r11_glance_e2e.py tests/test_hotpath.py tests/test_status_doctor.py -q` | 42 passed |
+| same e2e file with `GOBLIN_TEST_BASH=/bin/bash` | 19 passed |
+| `node --test` in the demo repo | 47 passed, 0 failed |
+
+## Manual pty runs (real goblin CLI, real zsh and bash, temp HOME/XDG, no real home)
+
+A stub `osascript` was first on PATH and `TERM_PROGRAM` was unset; it was never called in any run.
+
+| Case | zsh | bash |
 |---|---|---|
-| T22c | `pytest tests/test_glance_faces.py tests/test_faces.py tests/test_mood.py -q` | 105 passed |
-| T22d | `pytest tests/test_glance.py tests/test_state.py tests/test_config.py -q` | 145 passed |
-| T22e | `pytest tests/test_winpos.py -q` | 44 passed |
-| T24a | `python3 -I _tools/export_moods.py` (no diff to committed file) + `pytest tests/test_export_moods.py -q` | 4 passed |
-| T24a | `python3 -I _tools/links.py` | only the known broken link `docs/goblin.gif` (README.md) |
-| extra | `pytest tests/test_r11_extra.py -q` | 66 passed (before fix round 1) |
+| grow event, next command: glance face once, then normal mood | pass | pass |
+| wilt event appended after that: worried glance once, then normal | pass | pass |
+| failing command first: sad face, glance postponed, shown once the mood is ok again | pass | pass |
+| `garden_glance = false`: never shown | pass | pass |
+| `plant_side = "left"`: left face `(^ v ^ )` once | pass | pass |
 
-The full suite was not run.
+## Cross-repo (commit-garden writer -> prompt-goblin reader)
 
-## Extra probes (tests/test_r11_extra.py)
+commit-garden's own `append_event` (pure writer, no Qt) wrote a `grow` and a `wilt` line (payload shape as in `_emit_garden`) to a temp log; file mode 0600. `glance.read_garden` accepted them: first run jumps to the end, a read from offset 0 returns the newest event (`wilt`, null x/y accepted). The Qt part (`widget_center`) was not exercised (needs Qt windows); coordinates were given by hand.
 
-- Glance reader: garbled and binary lines, a 2 MB noise append, a 1 MB line with no newline, a partial last line completed later, a log replaced with a new inode, a same-inode truncate, a missing file, and bad cursor shapes.
-- Garden events: null, string, bool, list, NaN and 1e999 coordinates; unknown change values; `side_for` fallbacks.
-- winpos: hanging, garbage, non-zero and `-1743` stubs; no consent in the background; bad tty and bad `garden_seen_ts`.
-- State: an old state.json without the new keys loads; invalid new keys fall back.
-- Config: invalid `plant_side` values are rejected quietly.
+Note: the commit-garden checkout was on branch `web/browser-toy`, not `feature/v1.1-garden-events`; `writer.py` is identical on both (empty diff).
 
-## Failures
-
-None in the original round-11 run.
-
-## Fix round 1
-
-Two intended changes broke 14 of the extra tests. In `test_r11_extra.py` I replaced the `change` values with grow, wilt and replant, and added `test_invalid_change_ignored`. I also shrank `winpos.FOREGROUND_MAC_TIMEOUT` in the hang test. `.venv/bin/python -m pytest tests/test_r11_extra.py tests/test_glance.py tests/test_winpos.py -q` gives 165 passed (extra file: 67).
-
-## Manual
-
-T22g (owner's manual glance check) is not covered here.
+## Gaps
+- No new tests: the existing e2e file already covers every A.8 case, and the manual run found nothing it misses.
+- Real macOS terminal/X11 window lookups (T22g) stay manual.

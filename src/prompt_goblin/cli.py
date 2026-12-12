@@ -44,8 +44,11 @@ def _events_path() -> str:
 def _tty_key(tty) -> "Optional[str]":
     """'/dev/ttys003' -> 'ttys003'; '/dev/pts/4' -> 'pts-4'; None for anything but a plain /dev path.
     Same key as winpos.ttykey (which the prompt must not import: it needs subprocess)."""
-    if (not isinstance(tty, str) or len(tty) > 64 or not tty.startswith("/dev/") or ".." in tty
-            or not all(c.isalnum() or c in "_./-" for c in tty)):
+    if not isinstance(tty, str) or not tty.startswith("/dev/") or ".." in tty:
+        return None
+    # winpos matches r"^/dev/[A-Za-z0-9_./-]+$", where "$" also lets one trailing newline through.
+    body = tty[5:-1] if tty.endswith("\n") else tty[5:]
+    if not body or not all(c.isascii() and (c.isalnum() or c in "_./-") for c in body):
         return None
     return tty[5:].strip("/").replace("/", "-") or None
 
@@ -576,7 +579,7 @@ def _chk_garden(cfg):
     except OSError:
         g = None
     if g is None:
-        return "warn", "garden", "no garden events seen (commit-garden v1.1 not running?)"
+        return "warn", "garden", "no garden events in the last part of the log (commit-garden v1.1 not running?)"
     where = ("at %s,%s" % (g["x"], g["y"])) if g["x"] is not None and g["y"] is not None else "position unknown"
     return "ok", "garden", _clean("last garden event %s (%s, %s)" % (g["ts"] or "time unknown", g["change"], where))
 
@@ -632,8 +635,12 @@ def _doctor_window(cfg):
         from . import glance
 
         d = glance.side_for(win, g["x"], g["y"], side, time.time())
-        px = abs(g["x"] - (win["x"] + win["w"] / 2))
-        drow = ("ok", "direction", "%s (plant is %d px to the %s of this window)" % (d, px, d))
+        try:
+            px = abs(g["x"] - (win["x"] + win["w"] / 2))
+            drow = ("ok", "direction", "%s (plant is %d px to the %s of this window)" % (d, px, d))
+        except (OverflowError, ValueError, TypeError, KeyError):
+            drow = ("ok", "direction", "%s (plant_side default; position not usable)" % side)
+    drow = (drow[0], drow[1], _clean(drow[2]))
     return (wrow[0], wrow[1], _clean(wrow[2])), drow
 
 
@@ -657,7 +664,13 @@ def cmd_doctor() -> None:
 
         def _win_row(i):
             if "r" not in rows:
-                rows["r"] = _doctor_window(cfg)
+                rows["r"] = None
+                try:
+                    rows["r"] = _doctor_window(cfg)
+                except Exception:
+                    _debug()
+            if rows["r"] is None:
+                raise RuntimeError("window check failed")
             return rows["r"][i]
         checks += [("window", lambda: _win_row(0)), ("direction", lambda: _win_row(1)), ("timing", _chk_timing)]
         for cname, chk in checks:

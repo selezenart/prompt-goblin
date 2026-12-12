@@ -293,3 +293,12 @@ def test_state_roundtrip_and_validation(tmp_path, monkeypatch):
         assert state.load_state()["glance"] is None
     state.atomic_write_json(state.state_path(), {"v": 1, "garden_seen_ts": "x"})
     assert state.load_state()["garden_seen_ts"] == 0.0
+
+
+@pytest.mark.parametrize("bad", [10 ** 400, -10 ** 400, 1e300, float("nan"), float("inf")])
+def test_parse_rejects_huge_or_nonfinite_coordinates(bad):
+    import json as _j
+    line = _j.dumps({"v": 1, "ts": "2026-12-11T10:00:00+00:00", "source": "commit-garden", "event": "garden",
+                     "data": {"change": "grow", "x": bad, "y": 5}}, allow_nan=True)
+    got = glance._parse(line)
+    assert got is not None and got["x"] is None and got["y"] == 5

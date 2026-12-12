@@ -252,11 +252,11 @@ def test_doctor_window_row_for_a_tty_in_process(tmp_path, monkeypatch):
 def test_doctor_shows_last_garden_event_sanitized(tmp_path):
     evil = {"v": 1, "ts": "2026-12-11T10:02:00+01:00\x1b[31m", "source": "commit-garden", "event": "garden",
             "data": {"change": "grow", "x": 1, "y": 2}}
-    append(tmp_path, json.dumps(evil) + "\n")
     append(tmp_path, garden("wilt", x=5, y=6))
+    append(tmp_path, json.dumps(evil) + "\n")           # hostile line is the newest one
     r, rows = doctor(tmp_path, SSH_CONNECTION="1 2 3 4")
-    assert rows["garden"][0] == "ok" and "wilt" in rows["garden"][1] and "5,6" in rows["garden"][1]
-    assert "\x1b" not in r.stdout
+    assert rows["garden"][0] == "ok" and "time unknown" in rows["garden"][1]
+    assert "\x1b" not in r.stdout and "[31m" not in r.stdout
 
 
 def test_doctor_glance_off(tmp_path):
@@ -272,3 +272,55 @@ def test_doctor_direction_uses_cached_window(tmp_path):
     append(tmp_path, garden("grow", x=1000, y=500))
     r, rows = doctor(tmp_path, SSH_CONNECTION="1 2 3 4")
     assert rows["direction"][1].startswith("right")      # no window: plant_side default
+
+
+@pytest.mark.parametrize("gx,side", [(1000, "right"), (-500, "left")])
+def test_doctor_window_and_direction_success(tmp_path, monkeypatch, gx, side):
+    from prompt_goblin import cli as c, winpos
+    monkeypatch.setattr(os, "ttyname", lambda fd: "/dev/ttys901")
+    monkeypatch.setattr(winpos, "locate", lambda tty, foreground=False: {
+        "method": "xdotool", "x": 100, "y": 50, "w": 200, "h": 300})
+    monkeypatch.setenv("USELESS_FRIENDS_EVENTS", str(tmp_path / "events.jsonl"))
+    (tmp_path / "events.jsonl").write_text(garden("grow", x=gx, y=500))
+    w, d = c._doctor_window({"garden_glance": True, "plant_side": "left" if side == "right" else "right"})
+    assert w[0] == "ok" and "xdotool: x=100 y=50 w=200 h=300" in w[2]
+    assert d[0] == "ok" and d[2].startswith(side) and "plant is %d px to the %s" % (abs(gx - 200), side) in d[2]
+
+
+def test_doctor_huge_coordinate_and_locate_once(tmp_path, monkeypatch):
+    from prompt_goblin import cli as c, winpos
+    calls = []
+    monkeypatch.setattr(os, "ttyname", lambda fd: "/dev/ttys901")
+    monkeypatch.setattr(winpos, "locate", lambda tty, foreground=False: calls.append(1) or {
+        "method": "xdotool", "x": 100, "y": 50, "w": 200, "h": 300})
+    monkeypatch.setenv("USELESS_FRIENDS_EVENTS", str(tmp_path / "events.jsonl"))
+    (tmp_path / "events.jsonl").write_text(garden("grow", x=10 ** 400, y=5))
+    w, d = c._doctor_window({"garden_glance": True})
+    assert d[0] == "ok" and len(d[2]) < 120 and len(calls) == 1
+
+
+@pytest.mark.parametrize("env", [
+    {"USELESS_FRIENDS_EVENTS": "/x/ev.jsonl"},
+    {"XDG_DATA_HOME": "rel/dir"},
+    {"XDG_DATA_HOME": ""},
+    {"XDG_DATA_HOME": "/abs/xdg"},
+    {},
+])
+def test_cli_events_path_matches_events_module(monkeypatch, env):
+    from prompt_goblin import cli as c, events
+    for k in ("USELESS_FRIENDS_EVENTS", "XDG_DATA_HOME"):
+        monkeypatch.delenv(k, raising=False)
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    assert c._events_path() == events.events_path()
+
+
+@pytest.mark.parametrize("tty", [
+    "/dev/ttys003", "/dev/pts/4", "/dev/tty", "/dev/", "/dev", "/dev//", "/dev/pts//4", "/dev/../etc/passwd",
+    "/dev/a..b", "/etc/passwd", "ttys003", "", None, 5, b"/dev/ttys1", "/dev/ttys0\\n", "/dev/ttys0\n",
+    "/dev/tty s1", "/dev/tty\\x1b[31m", "/dev/ttyé1", "/dev/tty٣", "/dev/" + "a" * 100, "/dev/tty;rm",
+    "/dev/-", "/dev/./x", "/dev/pts/4/",
+])
+def test_cli_tty_key_matches_winpos(tty):
+    from prompt_goblin import cli as c, winpos
+    assert c._tty_key(tty) == winpos.ttykey(tty)

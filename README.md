@@ -133,7 +133,7 @@ When commit-garden (v1.1 or newer) grows or wilts its plant, it writes a `garden
 
 ## Privacy
 
-- No process ever gets your full command line, because other users on a shared machine can read it. Only the exit code, the first word, the second word (only for `git commit` and `git push`) and whether `rm` had both `-r` and `-f` leave the shell. After a "command not found" (127) not even the words are sent.
+- No process ever gets your full command line, because other users on a shared machine can read it. Only the exit code, the first word, the second word (only for `git commit` and `git push`), whether `rm` had both `-r` and `-f`, and the name of your terminal device (`/dev/ttys003`, used to find your window) leave the shell. After a "command not found" (127) not even the words are sent.
 - `command` events keep only the first word (`make`, `git`), never arguments, and `null` after exit 127.
 - Commit subjects are logged. Set `log_commit_messages = false` to log `null` instead.
 - The event log is mode `0600` in a `0700` folder. State and config folders are `0700` too.
@@ -150,6 +150,7 @@ When commit-garden (v1.1 or newer) grows or wilts its plant, it writes a `garden
 - On NFS homes (common at 42), log lines from shells writing at the same moment may rarely interleave. Readers skip malformed lines.
 - Commands the shell doesn't know by name (`./a.out`, a typo, a password typed by mistake) are logged with `name: null`. Their exit code still sets the mood.
 - The commit event reads the commit hash and message in the background, after your prompt is back. If you move `HEAD` again within a moment (`git commit --amend`, a checkout, the next commit), the event can name that newer commit.
+- The garden glance can miss the first garden event when there is no cursor yet and no event log yet (for example with `events = false`).
 - `goblin ...` commands never trigger a snort or change the mood by themselves.
 - With `ignoreboth` or `ignorespace` in `HISTCONTROL` (bash), running the exact same command twice in a row sends an empty name the second time, because it looks like a command typed with a leading space. The mood still works. When the goblin cannot tell (a `PROMPT_COMMAND` that reloads history, or `HISTCONTROL` switched on after the `eval`), it also sends no name: your privacy wins over the love/snort triggers.
 - The goblin never changes `HISTCONTROL`: it turns off the part of bash-preexec that does, so a leading space still keeps a command out of your history. Set `HISTCONTROL` wherever you like.
