@@ -65,10 +65,10 @@ __goblin_precmd() {
     __goblin_apply; return $ec; fi
   local -i ms; (( ms = (EPOCHREALTIME - __goblin_t0) * 1000 ))
   (( ec == 127 )) && __goblin_w1= __goblin_w2=           # Q1
-  command goblin record --exit=$ec "--w1=$__goblin_w1" "--w2=$__goblin_w2" --duration=$ms \
+  command goblin record --exit=$ec "--w1=$__goblin_w1" "--w2=$__goblin_w2" --duration=$ms "--tty=$TTY" \
       </dev/null >/dev/null 2>&1 &!
   __goblin_set "$(command goblin prompt --shell=zsh --exit=$ec "--w1=$__goblin_w1" \
-      "--w2=$__goblin_w2" ${__goblin_rmrf:+--rmrf} --idle-s=$__goblin_idle </dev/null 2>/dev/null)"
+      "--w2=$__goblin_w2" ${__goblin_rmrf:+--rmrf} --idle-s=$__goblin_idle "--tty=$TTY" </dev/null 2>/dev/null)"
   __goblin_ran= __goblin_asleep=; __goblin_last=$EPOCHSECONDS; __goblin_apply
   return $ec
 }

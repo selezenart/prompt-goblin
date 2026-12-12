@@ -50,3 +50,29 @@ def test_prompt_hot_path_mood_change(tmp_path):
     assert out.split("\n")[1] == "[1] (; _ ;)"
     forbidden = tuple(m for m in FORBIDDEN if m not in MOOD_CHANGE_ALLOWED)
     assert not _bad(mods, forbidden), _bad(mods, forbidden)
+
+
+def test_prompt_hot_path_with_glance_allowed_modules(tmp_path):
+    """A garden event read + a window cache + a glance face: .glance is fine, winpos/subprocess never."""
+    import time
+    env_log = os.environ["USELESS_FRIENDS_EVENTS"]
+    cwd = tmp_path / "cwd"
+    cwd.mkdir(exist_ok=True)
+    args = ["--shell=zsh", "--exit=0", "--w1=ls", "--w2=", "--idle-s=0", "--tty=/dev/ttys042"]
+    env = {k: v for k, v in os.environ.items() if k != "GOBLIN_DEBUG"}
+    run = lambda: subprocess.run([sys.executable, "-I", "-c", CODE % SRC, "prompt", *args],
+                                 capture_output=True, text=True, env=env, cwd=str(cwd), stdin=subprocess.DEVNULL)
+    open(env_log, "a").close()
+    run()                                   # sets the cursor
+    with open(env_log, "a") as f:
+        f.write(json.dumps({"v": 1, "ts": "2026-12-11T10:02:00+01:00", "source": "commit-garden",
+                            "event": "garden", "data": {"change": "grow", "x": 5, "y": 5}}) + "\n")
+    r = run()
+    mods = json.loads(r.stderr)
+    assert "( ^ v ^)" in r.stdout.split("\n")[1] or "^ v ^" in r.stdout.split("\n")[1], r.stdout
+    assert "prompt_goblin.glance" in mods
+    forbidden = FORBIDDEN + ("prompt_goblin.winpos",)
+    assert not _bad(mods, forbidden), _bad(mods, forbidden)
+    # unchanged log: still no winpos/subprocess, and a stat only
+    r = run()
+    assert not _bad(json.loads(r.stderr), forbidden)

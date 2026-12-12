@@ -5,7 +5,7 @@ import json
 import os
 import sys
 
-_FLAGS_WITH_VALUE = ("shell", "exit", "w1", "w2", "idle-s", "duration")
+_FLAGS_WITH_VALUE = ("shell", "exit", "w1", "w2", "idle-s", "duration", "tty")
 _BOOL_FLAGS = ("rmrf", "no-cmd")
 
 
@@ -32,6 +32,59 @@ def parse_prompt_args(argv: list) -> dict:
     return opts
 
 
+def _events_path() -> str:
+    """Same rule as events.events_path (SOW 6), repeated here: `prompt` must not import events."""
+    p = os.environ.get("USELESS_FRIENDS_EVENTS")
+    if p:
+        return p
+    base = os.environ.get("XDG_DATA_HOME") or os.path.join(os.path.expanduser("~"), ".local", "share")
+    return os.path.join(base, "useless-friends", "events.jsonl")
+
+
+def _tty_key(tty) -> "Optional[str]":
+    """'/dev/ttys003' -> 'ttys003'; '/dev/pts/4' -> 'pts-4'; None for anything but a plain /dev path.
+    Same key as winpos.ttykey (which the prompt must not import: it needs subprocess)."""
+    if (not isinstance(tty, str) or len(tty) > 64 or not tty.startswith("/dev/") or ".." in tty
+            or not all(c.isalnum() or c in "_./-" for c in tty)):
+        return None
+    return tty[5:].strip("/").replace("/", "-") or None
+
+
+def _window_cache(state, tty) -> dict:
+    """The cached window of this tty (written by `goblin record`/`doctor`), or {}. Never raises."""
+    try:
+        key = _tty_key(tty)
+        if not key:
+            return {}
+        d = state._read_json(os.path.join(state.state_dir(), "win", "tty-" + key + ".json"))
+        return d if isinstance(d, dict) and d.get("v") == 1 else {}
+    except Exception:
+        return {}
+
+
+def _apply_glance(st: dict, display: str, cfg_d: dict, tty, now: float, state, mood) -> tuple:
+    """Real-command prompts only. Reads new garden events (one stat when nothing changed), keeps the
+    newest one pending in `st`, and swaps the face once the display is ok/happy/love.
+    Returns (display, consumed). Hot path: glance imports os/json only; never winpos/subprocess."""
+    from . import glance
+
+    ev, cur = glance.read_garden(_events_path(), st.get("garden_cursor"), st.get("garden_seen_ts"))
+    if cur is not None:
+        st["garden_cursor"] = cur
+    if ev is not None:
+        st["glance"] = ev
+        st["garden_seen_ts"] = now
+    g = st.get("glance")
+    if not g or display not in mood.GLANCE_OVER:
+        return display, False
+    side = glance.side_for(_window_cache(state, tty), g.get("x"), g.get("y"),
+                           cfg_d.get("plant_side", "right"), now)
+    new, consumed = mood.glance_display(display, g.get("change"), side)
+    if consumed:
+        st["glance"] = None
+    return new, consumed
+
+
 def cmd_prompt(opts: dict) -> None:
     import time
 
@@ -49,11 +102,20 @@ def cmd_prompt(opts: dict) -> None:
         cmd = mood.Cmd(int(opts.get("exit") or 0), opts.get("w1", ""), opts.get("w2", ""),
                        bool(opts.get("rmrf")))
     r = mood.step(st["mood"], st["mood_age"], cmd, idle_s, cfg)
+    real = cmd is not None and cmd.w1 != "goblin" and cmd.exit_code not in mood.SIGNAL_EXITS
+    display = r.display
+    now = time.time()
+    if real and cfg_d.get("garden_glance", True):
+        try:
+            display, _ = _apply_glance(st, display, cfg_d, opts.get("tty"), now, state, mood)
+        except Exception:
+            _debug()
+            display = r.display
     color = bool(cfg_d.get("color", True)) and not os.environ.get("NO_COLOR")
-    seg = faces.render(r.display, r.badge, shell, color)
-    plain = faces.render_plain(r.display, r.badge)
+    seg = faces.render(display, r.badge, shell, color)
+    plain = faces.render_plain(display, r.badge)
     out = seg + "\n" + plain
-    if cmd is not None and cmd.w1 != "goblin" and cmd.exit_code not in mood.SIGNAL_EXITS:
+    if real:
         try:
             c = st["counters"]
             c["commands"] += 1
@@ -63,7 +125,7 @@ def cmd_prompt(opts: dict) -> None:
                 c["commits"] += 1
             st["mood"] = r.mood
             st["mood_age"] = r.mood_age
-            st["last_prompt_ts"] = time.time()
+            st["last_prompt_ts"] = now
             st["last_segment"] = plain
             saved = state.save_state(st)
             if saved and r.changed and cfg_d.get("events", True):
@@ -147,12 +209,34 @@ def _int(val, default=None):
 
 
 def _record(opts: dict) -> None:
-    """Event-log writer (design 8). Never writes state.json."""
-    from . import events, gitinfo, state
+    """Event-log writer (design 8). Never writes state.json. Afterwards refreshes the window cache."""
+    from . import state
 
     cfg = _refreshed_config(state)
-    if not cfg.get("events", True):
-        return
+    try:
+        if cfg.get("events", True):
+            _record_events(opts, cfg)
+    finally:
+        _refresh_window(opts, cfg, state)
+
+
+def _refresh_window(opts: dict, cfg: dict, state) -> None:
+    """Background only: when a garden event was seen lately and the tty's cache is stale, ask winpos
+    (osascript only with stored per-app consent, see winpos.locate). Never raises."""
+    try:
+        tty = opts.get("tty")
+        if not tty or not cfg.get("garden_glance", True):
+            return
+        from . import winpos
+
+        winpos.refresh_if_due(tty, cfg, state.load_state())
+    except Exception:
+        _debug()
+
+
+def _record_events(opts: dict, cfg: dict) -> None:
+    from . import events, gitinfo
+
     ec = _int(opts.get("exit"))
     if ec is None:                      # garbage argv: nothing sensible to log
         return
@@ -178,7 +262,7 @@ def _record(opts: dict) -> None:
 def cmd_record(ns=None) -> None:
     """Fully silent: never prints, never raises."""
     try:
-        opts = {k: getattr(ns, k, "") for k in ("exit", "w1", "w2", "duration")}
+        opts = {k: getattr(ns, k, "") for k in ("exit", "w1", "w2", "duration", "tty")}
         _record(opts)
     except Exception:
         _debug()
@@ -460,6 +544,99 @@ def _chk_timing():
     return "ok", "timing", detail
 
 
+_DOCTOR_TAIL = 65536
+
+
+def _last_garden():
+    """Newest valid garden event in the tail of the shared log, or None. Read-only."""
+    from . import glance
+
+    path = _events_path()
+    size = os.stat(path).st_size
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        os.lseek(fd, max(0, size - _DOCTOR_TAIL), os.SEEK_SET)
+        buf = os.read(fd, _DOCTOR_TAIL)
+    finally:
+        os.close(fd)
+    last = None
+    for raw in buf.split(b"\n"):
+        if b'"garden"' in raw:
+            got = glance._parse(raw.decode("utf-8", "replace"))
+            if got is not None:
+                last = got
+    return last
+
+
+def _chk_garden(cfg):
+    if not cfg.get("garden_glance", True):
+        return "ok", "garden", "glance off (garden_glance = false)"
+    try:
+        g = _last_garden()
+    except OSError:
+        g = None
+    if g is None:
+        return "warn", "garden", "no garden events seen (commit-garden v1.1 not running?)"
+    where = ("at %s,%s" % (g["x"], g["y"])) if g["x"] is not None and g["y"] is not None else "position unknown"
+    return "ok", "garden", _clean("last garden event %s (%s, %s)" % (g["ts"] or "time unknown", g["change"], where))
+
+
+_METHOD_TEXT = {"osascript-terminal": "osascript Terminal.app", "osascript-iterm": "osascript iTerm2",
+                "xdotool": "xdotool", "xwininfo": "xwininfo"}
+
+
+def _doctor_window(cfg):
+    """(window row, direction row). Runs winpos.locate live for this terminal (foreground: macOS may
+    show the Automation dialog) and writes the cache. Never raises."""
+    import time
+
+    side = "left" if cfg.get("plant_side") == "left" else "right"
+    if not cfg.get("garden_glance", True):
+        return (("ok", "window", "not used (garden_glance = false)"),
+                ("ok", "direction", "not used (garden_glance = false)"))
+    win, note = None, None
+    try:
+        tty = os.ttyname(0)
+    except (OSError, ValueError):
+        tty = None
+    if tty is None:
+        note = "no terminal on stdin: using plant_side = %s" % side
+    else:
+        from . import winpos
+
+        res = winpos.locate(tty, foreground=True)
+        if res.get("method"):
+            win = dict(res, ts=time.time())
+        else:
+            reason = res.get("reason", "error")
+            if reason == "no-consent":
+                note = "no consent for this terminal app yet: run `goblin doctor` in a foreground terminal"
+            elif reason == "denied":
+                note = ("macOS denied Automation access for this terminal app (System Settings > Privacy "
+                        "& Security > Automation): using plant_side = %s" % side)
+            else:
+                note = "unknown (%s): using plant_side = %s" % (reason, side)
+    if win is not None:
+        m = _METHOD_TEXT.get(win.get("method"), "window")
+        wrow = ("ok", "window", "%s: x=%s y=%s w=%s h=%s" % (m, win.get("x"), win.get("y"), win.get("w"), win.get("h")))
+    else:
+        wrow = ("warn", "window", note)
+    try:
+        g = _last_garden()
+    except OSError:
+        g = None
+    if win is None or g is None or g["x"] is None or g["y"] is None:
+        why = "no garden event position yet" if win is not None else "window unknown"
+        drow = ("ok", "direction", "%s (plant_side default; %s)" % (side, why))
+    else:
+        from . import glance
+
+        d = glance.side_for(win, g["x"], g["y"], side, time.time())
+        px = abs(g["x"] - (win["x"] + win["w"] / 2))
+        drow = ("ok", "direction", "%s (plant is %d px to the %s of this window)" % (d, px, d))
+    return (wrow[0], wrow[1], _clean(wrow[2])), drow
+
+
 def cmd_doctor() -> None:
     """One line per check: `ok|warn|fail  <check>  <detail>`. Read-only, never raises, exit 0."""
     try:
@@ -475,7 +652,14 @@ def cmd_doctor() -> None:
                   ("python", _chk_python), ("shell", _chk_shell)]
         if os.environ.get("GOBLIN_HOOK_SHELL") == "bash":
             checks.append(("bash-preexec", _chk_bash_preexec))
-        checks += [("tmout", lambda: _chk_tmout(cfg)), ("timing", _chk_timing)]
+        checks += [("tmout", lambda: _chk_tmout(cfg)), ("garden", lambda: _chk_garden(cfg))]
+        rows = {}
+
+        def _win_row(i):
+            if "r" not in rows:
+                rows["r"] = _doctor_window(cfg)
+            return rows["r"][i]
+        checks += [("window", lambda: _win_row(0)), ("direction", lambda: _win_row(1)), ("timing", _chk_timing)]
         for cname, chk in checks:
             try:
                 level, name, detail = chk()
@@ -512,7 +696,7 @@ def _dispatch_other(argv: list) -> None:
 
     if argv and argv[0] == "record":      # silent: unknown args and bad values are ignored
         rp = _Quiet(prog="goblin record", add_help=False)
-        for f in ("--exit", "--w1", "--w2", "--duration"):
+        for f in ("--exit", "--w1", "--w2", "--duration", "--tty"):
             rp.add_argument(f, default="")
         ns, _extra = rp.parse_known_args(argv[1:])
         cmd_record(ns)

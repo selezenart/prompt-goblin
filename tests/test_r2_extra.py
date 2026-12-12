@@ -58,7 +58,7 @@ def test_stub_argv_never_has_full_command_line(tmp_path):
         calls = s.stub_calls()
     log = "\n".join(calls)
     assert "s3cr3t" not in log
-    flag = r"--(shell=zsh|no-cmd|exit=\d+|w1=\S*|w2=\S*|idle-s=\d+|duration=\d+|duration-ms=\d+|rmrf)"
+    flag = r"--(shell=zsh|no-cmd|exit=\d+|w1=\S*|w2=\S*|idle-s=\d+|duration=\d+|duration-ms=\d+|rmrf|tty=/dev/[\w/]+)"
     allowed = re.compile(r"^(prompt|record)( %s)*$" % flag)
     for c in calls:
         assert allowed.match(c), c

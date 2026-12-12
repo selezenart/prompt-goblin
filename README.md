@@ -116,8 +116,20 @@ File: `${XDG_CONFIG_HOME:-~/.config}/prompt-goblin/config.toml`. Changes take ef
     events = true            # set false to stop writing the shared log
     color = true
     show_exit_badge = true
+    garden_glance = true     # false: no log tail read, no window lookups
+    plant_side = "right"     # "left" or "right": where the goblin looks when the window position is unknown
 
 Environment: `GOBLIN_PLACEMENT=default|none` (set before the `eval`), `NO_COLOR` turns colour off, `USELESS_FRIENDS_EVENTS` moves the event log.
+
+## Garden glance
+
+When commit-garden (v1.1 or newer) grows or wilts its plant, it writes a `garden` event to the shared log. The next time you run a command, the goblin looks toward the plant for one prompt: happy (`( ^ v ^)`) when it grew, worried (`( o ~ o)`) when it wilted, plain otherwise. Then the usual mood comes back. A snort, a sad face or a panic comes first, and the glance waits for the next calm prompt.
+
+- Left or right is worked out from where your terminal window is and where the plant is. When the window position is unknown, the goblin looks to `plant_side` (`"right"` by default).
+- Privacy: nothing leaves your machine. Window positions stay in the 0700 state folder, and the only new thing a hook passes to goblin is your terminal device name (for example `/dev/ttys003`), which `ps` already shows.
+- Window lookup is local only (`osascript` on macOS, `xdotool` or `xwininfo` on X11). It falls back to `plant_side` on Wayland, WSL, over ssh and inside tmux or screen.
+- On macOS, run `goblin doctor` once in a normal terminal window. macOS asks whether the terminal may control itself (Automation); allow it. Until then the goblin uses `plant_side`, and it never shows that dialog from a prompt.
+- `goblin doctor` prints three lines (`garden`, `window`, `direction`) that tell you what it found. Set `garden_glance = false` to turn the whole feature off.
 
 ## Privacy
 
