@@ -144,6 +144,7 @@ def R(s, line):
     end = time.time() + 5
     while len(probes(s)) <= n and time.time() < end:
         time.sleep(0.05)
+    assert len(probes(s)) > n, "no new prompt within 5 s after %r" % line
     return out
 
 

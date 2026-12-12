@@ -167,7 +167,7 @@ consent entry for this `TERM_PROGRAM` in `win/consent.json`; it never fails the 
 
 ```
 ok    garden     last garden event 2026-12-11T10:02:00+01:00 (grow, at 1712,948)
-warn  garden     no garden events seen (commit-garden v1.1 not running?)  |  ok  garden  glance off (garden_glance = false)
+warn  garden     no garden events in the last part of the log (commit-garden v1.1 not running?)  |  ok  garden  glance off (garden_glance = false)
 ok    window     osascript Terminal.app: x=120 y=80 w=900 h=600
 warn  window     unknown (wayland): using plant_side = right
 warn  window     no consent for this terminal app yet: run `goblin doctor` in a foreground terminal

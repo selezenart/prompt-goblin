@@ -53,3 +53,42 @@ Run for this review:
 - No `fetch`, modules, storage or external URLs (only the SVG namespace). Plain scripts on `window`, so `file://` is fine. There is no page to open in a browser until T24e.
 
 Both diffs: no real names, private emails or local paths; commits use the GitHub handle and noreply address.
+
+## Re-review (fix round 1)
+
+Scope: part A only, `git diff HEAD~1 HEAD` (6dded3a). This section replaces the part A verdict at the top.
+
+**Verdict: A APPROVED (0 blocker, 0 should-fix, 3 nit).**
+
+Run: `test_r11_glance_e2e, test_glance, test_hotpath, test_status_doctor`: 131 passed. Full suite not run.
+
+| Finding | Status |
+|---|---|
+| 1 duplicated rules not pinned | fixed: both copies are compared with their originals (5 environments, 25 tty values); `_tty_key` is ASCII only |
+| 2 doctor tests that tested nothing | fixed: the hostile line is the newest; the window row and both direction rows are asserted |
+| 3 huge coordinate in doctor | fixed: dropped in `glance._parse` (above 1e9); `locate` runs at most once per doctor run |
+| 4 first event skipped with no cursor and no log | accepted, now in README "Known gaps" |
+| 5 "no garden events seen" wording | fixed in code, see nit R2 |
+| 6 monitor name in design A.6 | fixed |
+| 7 README privacy bullet | fixed |
+
+### The change to `tests/test_r5_e2e.py`
+
+**It does not hide a real product bug in what these tests check.** `R()` waits for a new probe line, not for a particular face, and the probe is written by the shell once per prompt, after the goblin has set its segment. If that new line has the wrong face, the test still fails.
+
+Checked with scratch tests (not committed), on `/bin/bash` and zsh:
+- Goblin made to treat the command after `goblin sleep` as a `goblin` command (gives the same symptom, sleepy instead of snort): the new test fails in both shells.
+- `goblin prompt` made to fail on that command (empty segment): the new test fails in both shells.
+- Forced race in bash (one stray prompt marker, `goblin prompt` slowed by 1.5 s): the old `R()` reads the old sleepy line, the new `R()` reads snort. This is exactly the reported symptom, so the test race is a sufficient explanation. It is not proof that this is what happened in the failed runs, because the stray marker was injected.
+
+`idle_minutes=1` is also safe, and makes the test stricter: with 3 s, a slow run could get snort from the idle gap alone; now snort can only come from waking after `goblin sleep`. The idle gap itself is still tested at 3 s by the `ac5` tests.
+
+What it does loosen: a prompt up to 5 s late no longer fails here. These tests never set a speed limit; `test_hotpath` covers the hot path.
+
+### Nits
+
+- **R1 nit** `tests/test_r5_e2e.py:145` (`R`): when no new probe line comes within 5 s, `R` returns silently and `last()` gives the old line. Where two steps in a row expect the same face (zsh `goblin pet` then `goblin feed`, both love), a missing prompt would pass. This gap existed before the change. Fix: `assert len(probes(s)) > n, "no new prompt after %r" % line` after the loop.
+- **R2 nit** `01_architecture/output/design-v1.1.md:170`: still shows the old text "no garden events seen"; the code now says "no garden events in the last part of the log". Fix the design line.
+- **R3 nit** `tests/test_r11_glance_e2e.py:290`, `test_doctor_huge_coordinate_and_locate_once`: it calls `_doctor_window` once, so `len(calls) == 1` is always true, and the "run once" logic in `cmd_doctor` is not tested. Fix: make `locate` raise, call `cmd_doctor()`, and assert one call and two "could not run" rows.
+
+No names, private emails or local paths in the diff; the commit uses the GitHub handle and noreply address.
