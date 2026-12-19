@@ -1,94 +1,101 @@
-# Review: round 12 (T22f; T24c, T24d in prompt-goblin-demo)
+# Review: round 13 (T24e in prompt-goblin-demo)
 
-A = prompt-goblin `build/round-12`, B = prompt-goblin-demo `build/t24-sprites-engine`, both `git diff origin/main...HEAD` (95f5fd9, 43c0849). Reference: `01_architecture/output/design-v1.1.md`, `tasks.md` Milestone 5, `00_brief/design-goblin.md`.
+Scope: the last commit of `build/t24-page` only (6ccc3b5): `index.html`, `shell.js`, `style.css`, the sleepy change in `sprites.js`, and their tests. All file references are to prompt-goblin-demo. Reference: `01_architecture/output/design-v1.1.md` B.1/B.4/B.5, `tasks.md` T24e, `00_brief/design-goblin.md`, and the real CLI (`mood.py`, `hooks/zsh.sh`).
 
-**Verdict: A CHANGES NEEDED (0 blocker, 2 should-fix, 5 nit). B APPROVED (0 blocker, 0 should-fix, 1 nit).**
-
-Both should-fix findings are missing or empty tests. No wrong behaviour was found in the prompt path.
+**Verdict: CHANGES NEEDED (0 blocker, 3 should-fix, 7 nit).**
 
 Run for this review:
-- A: `test_r11_glance_e2e, test_hotpath, test_r2_extra, test_status_doctor, test_glance, test_winpos, test_export_moods`: 167 passed. Full suite not run. No real `osascript` was run; doctor was probed with a fake `winpos.locate`.
-- B: `node --test`: 47 passed (Node 24). All seven sprites were rendered and looked at.
+- `node --test`: 71 passed.
+- The pure shell was probed in Node with command sequences. Quoted results below come from that.
+- Small edits were made to a scratch copy to see whether the tests notice. Control edits (`make` exit 0, no initial timer, other media query) did fail the suite, so a surviving edit is a real gap.
+- No browser was used here. The coordinator's browser check is taken as given; it does not say whether the page was opened from `file://` with the network off, which the T24e acceptance asks for.
 
-## A. prompt-goblin (T22f)
+Accepted and not counted: no font files, no GIF mode, reworded help.
 
-1. **should-fix** `src/prompt_goblin/cli.py:35` (`_events_path`) and `:44` (`_tty_key`): no test pins the copied rules to their originals.
-   - Both copies are needed (`events` and `winpos` are forbidden on the hot path), but if `events.events_path` changes, the prompt silently reads another file and the glance stops working. Every test sets `USELESS_FRIENDS_EVENTS`, so the `XDG_DATA_HOME` and `~/.local/share` branches of the copy are never run.
-   - The events paths are equal today in the four environments probed (override, relative `XDG_DATA_HOME`, empty `XDG_DATA_HOME`, nothing set).
-   - The tty rules already differ slightly: `_tty_key` accepts non-ASCII letters and digits (`isalnum`) and caps the length at 64; `winpos.ttykey` is ASCII only with no cap. Harmless for real ttys.
-   - Fix: a parametrised test `cli._events_path() == events.events_path()` over those environments, and `cli._tty_key(t) == winpos.ttykey(t)` for `/dev/ttys003`, `/dev/pts/4` and the hostile values. Restrict `_tty_key` to ASCII (`c.isascii() and c.isalnum()`).
-2. **should-fix** `tests/test_r11_glance_e2e.py:252` and `:271`, `test_doctor_shows_last_garden_event_sanitized` and `test_doctor_direction_uses_cached_window`: neither tests what its name says.
-   - The sanitizing test writes the hostile line first and a clean `wilt` after it. Doctor prints only the newest event, so the hostile `ts` is never a candidate for output, and the test would pass with all sanitizing removed. The code itself is right: with only the hostile line, doctor prints "time unknown".
-   - The direction test has no window and no cache, so it checks the `plant_side` default. The successful window path of `_doctor_window` (the `x= y= w= h=` row and "plant is N px to the left/right") has no test at all. It gave the right output in the probe.
-   - Fix: make the hostile line the last one; monkeypatch `winpos.locate` and `os.ttyname` and assert the window row and the left and right direction rows.
-3. **nit** `src/prompt_goblin/cli.py:635`, `_doctor_window` (`px = abs(...)`): a huge integer `x` in the log (e.g. 400 digits) raises `OverflowError`, although the docstring says "Never raises".
-   - Both rows become "could not run", and because `rows["r"]` was never stored, `winpos.locate` runs twice (confirmed; on macOS each call may wait up to 60 s). `x = 1e300` prints about 300 digits in the direction row. The prompt is not affected: `side_for` catches it.
-   - Fix: compute the direction row in a `try` that falls back to `plant_side`, and pass it through `_clean` too.
-4. **nit** `src/prompt_goblin/cli.py:72`, `_apply_glance` (`if cur is not None`): the known open gap. With no cursor and no log file, the first garden event can be skipped.
-   - Accepted for this round: it can lose one event, once, per new log. With `events = false` it is certain rather than rare, because commit-garden then creates the log and its first event is always skipped.
-   - Fix later: when the file is missing and there is no cursor, save `[0, 0]`, and let `read_garden` treat exactly that as "read from the start".
-5. **nit** `src/prompt_goblin/cli.py:579`, `_chk_garden`: only the last 64 KB of the log are searched, so after a few hundred commands a working setup gets "no garden events seen (commit-garden v1.1 not running?)". Fix: say "no recent garden events" when the file is larger than the tail.
-6. **nit** `src/prompt_goblin/cli.py:581`, `_chk_garden`: design A.6 shows the monitor name (`on "DELL U2720Q"`), which is not printed. Dropping it is safe (untrusted text). Fix the design line, not the code.
-7. **nit** `README.md:136`, "Privacy", first bullet: "Only the exit code, the first word, ... leave the shell" is no longer complete, since the tty name is passed too. The "Garden glance" section says so; add it here as well.
+## Should-fix
 
-### Checked, no finding
-- Hot path: `prompt` imports `glance` (os/json) only on real commands with the glance on; `winpos`, `subprocess` and `events` stay out. An unchanged log costs one `stat` (unit test makes `open` fail).
-- Consent: `prompt` has no route to `osascript`. `record` calls `refresh_if_due`, which uses `foreground=False` and needs stored consent for the current `TERM_PROGRAM`. Only `doctor` runs in the foreground.
-- Precedence: the glance shows only over ok/happy/love and is consumed once. Snort, sad and panic postpone it. Empty Enter, `goblin` commands and signal exits neither read nor consume. Mood and decay are untouched.
-- A hostile `--tty` cannot leave the `win/` folder. Both hooks quote `--tty`. bash keeps only `/dev/*`, forks `tty` once at load, and uses no bash 4 syntax; the e2e cases pass with the system `/bin/bash`.
-- AC8: the only new argv content is the tty. The widened allowlist in `tests/test_r2_extra.py` accepts only `/dev/...`.
-- README: config keys, faces, fall-back cases and the macOS `goblin doctor` step match the code.
+1. **should-fix** `shell.js:172` (`tick`): the old exit badge stays when the goblin falls asleep.
+   - `false`, then 20 s idle, shows `goblin@shell [1] (- . -) z $`. The engine returns `badge: null` for this step, but `tick` copies only `display`. In zsh, live sleep redraws the segment from that same result (`hooks/zsh.sh:147`), so the real prompt has no `[1]`. B.4 asks for "sleepy live like zsh".
+   - Fix: also set `st.badge = r.badge` in `tick`, and test `false` + `tick(20)` gives `prompt().code === ''`.
+2. **should-fix** `index.html:22`, `shell.js:227-231`: mood and exit code are not announced to screen readers.
+   - The prompt is `aria-hidden`. The sprite has a correct label, but it is replaced by `innerHTML` outside any live region, so a change is silent. The log gets only the echoed line and the output.
+   - After `false` a screen reader hears the old prompt and `false`, with no sign of exit 1 or sad. The `[1]` is first read with the next command's echo. `true`, `clear` and falling asleep have the same gap.
+   - Fix: one visually hidden `role="status"` element, set through `textContent` in `paint()` only when the text changes, e.g. `goblin: sad, exit code 1`. Keep the prompt `aria-hidden`.
+3. **should-fix** `tests/shell.test.mjs:301` and `:320`: the idle clock wiring and the page wiring are not tested. Each of these edits leaves all 71 tests green:
+   - `shell.js:265`, no re-arm on a key: the goblin would fall asleep while someone types without Enter.
+   - `shell.js:254`, no re-arm after a command: after waking through a quick button it would not fall asleep again until a key is pressed.
+   - `shell.js:246`, only the sprite repainted on sleep: the prompt would keep the old face.
+   - `index.html:23`, `id="cmd"` renamed: `mount` would crash on load. The fake document has its own ids and never looks at the HTML.
+   - Fix: in the DOM idle test, check that a plain keydown and a quick button each cancel the old timer and leave one live 20 s timer, and check `ids.prompt.textContent` after the timer fires. In the HTML test, check the four ids, `for="cmd"`, and the four `data-cmd` values.
 
-## B. prompt-goblin-demo (T24c, T24d)
+## Nits
 
-8. **nit** `sprites.js:18-19`, `sleepy`: the "z" does not read as a z.
-   - Its three rects at (12,3)-(14,5) are drawn over the corner of the head and the right ear, so it looks like a grey patch. The spec's "a z at (12,3), size 3" may mean SVG text with its baseline at y=3, i.e. above the head.
-   - Fix: move it up to rows 0-2 (`[12,0,3,1] [13,1,1,1] [12,2,3,1]`), clear of head and ears, and note it in `design-goblin.md`. The owner's eye decides.
+4. **nit** `shell.js:153`: the wake line is printed when the goblin does not wake. `sleep`, then `goblin`, prints `*goblin wakes up with a snort*` and `goblin: feeling sleepy`, and the sprite stays asleep. Fix: `wake = asleep && ex.own !== 'sleep' && r.display !== 'sleepy'`.
+5. **nit** `shell.js:161` (`ctrlC`): Ctrl-C does not reset the history position. After `a`, `b`, `c`, pressing Up twice, Ctrl-C, then Up gives `a`; a real shell gives `c`. Fix: add a history `reset()` and call it from `ctrlC`. Line 163 there calls `E.step` and drops the result, so it can go.
+6. **nit** `shell.js:264-286`: input handling depends on `keydown` alone.
+   - The form has no `submit` listener. A soft keyboard that submits without an `Enter` keydown is blocked by `form-action 'none'`, and the command does not run. Fix: run the command from the form's `submit` event.
+   - Enter that confirms an IME composition runs the half-typed line. Fix: return early when `e.isComposing`.
+   - Pasting with the mouse or dictating does not restart the 20 s clock. Fix: also re-arm on `input`.
+   - Ctrl-Shift-C matches `k === 'C'` and is swallowed. Fix: require `!e.shiftKey`.
+7. **nit** `shell.js:251`: `submit` always passes idle 0, so waking depends on the timer having fired. If the timer is late (hidden tab, laptop sleep), a command run first gets no snort. Fix: keep the time of the last input and pass the real gap; `run` already accepts it.
+8. **nit** `shell.js:78-91`: small differences from the B.4 command table.
+   - `rm file` exits 0 silently, and `git` or `git status` exit 0 with text. The table gives 127 for anything not listed. Either is fine, but record the choice in the design.
+   - `cat "goblin_snacks.txt"` fails because the quotes are kept, and `git commit -am "hello"` prints `update` instead of the message.
+9. **nit** `style.css:24`: the output box scrolls, but has no `tabindex="0"`, so in browsers that do not focus scroll areas a keyboard user cannot read back (Up/Down is history). Fix: add `tabindex="0"`, a label and a focus ring.
+10. **nit** `tests/shell.test.mjs:312-336`: some checks are weaker than their names. Adding `script-src * 'unsafe-inline'` to the CSP, emptying the reduced-motion block, making error lines plain output, and changing the love colour all stay green. Fix: compare the whole CSP string, match `animation: none` inside the media block, and assert one `err` class and the seven colour classes.
 
-### Checked, no finding
-- `engine.js` matches `mood.py` branch by branch (`classify`, `badge_for`, `step`, `force`, config validation) and passes every exported case. Faces, defaults and signal exits all come from `goblin-moods.js`, which is byte-identical to the export in prompt-goblin.
-- The `rm` flag scan matches the bash hook's forms, including separators and `--`.
-- Sprite rects and colours match `design-goblin.md` and design B.3 for all seven moods.
-- `renderGoblin` inserts only static table values. The mood name is used only after an own-property check, so `__proto__` and unknown keys give the `ok` sprite.
-- No `fetch`, modules, storage or external URLs (only the SVG namespace). Plain scripts on `window`, so `file://` is fine. There is no page to open in a browser until T24e.
+## Checked, no finding
 
-Both diffs: no real names, private emails or local paths; commits use the GitHub handle and noreply address.
+- Injection: all typed text goes through `textContent`. The one `innerHTML` sink takes the sprite string, whose key is checked against the sprite table.
+- CSP: no inline script or style, `connect-src`, `object-src`, `base-uri` and `form-action` are `'none'`. SVG `fill` attributes are not affected by it.
+- Engine rules: decay after 3 prompts, snort once, sad/panic over snort, `feed` gives love, empty Enter and Ctrl-C change nothing. Keeping the badge on Ctrl-C matches zsh, where Ctrl-C at the prompt reuses the last segment.
+- Typing without Enter while asleep does not wake the goblin. That follows B.4 ("the next command"), which replaces "the next key" in `design-goblin.md`.
+- Ctrl-C with selected text is left to the browser. Up/Down keep the draft line. Tab is not trapped.
+- Reduced motion stops the shake. The moved sleepy "z" stays inside the 16x16 grid and no longer covers the ear; its test compares it with every fixed part.
 
-## Re-review (fix round 1)
+# Re-review (fix round 1)
 
-Scope: part A only, `git diff HEAD~1 HEAD` (6dded3a). This section replaces the part A verdict at the top.
+Scope: the last commit of `build/t24-page` (87b99d1) only: the findings above, plus anything new in that diff.
 
-**Verdict: A APPROVED (0 blocker, 0 should-fix, 3 nit).**
+**Verdict: APPROVED (0 blocker, 0 should-fix, 4 nit).**
 
-Run: `test_r11_glance_e2e, test_glance, test_hotpath, test_status_doctor`: 131 passed. Full suite not run.
+Run for this re-review:
+- `node --test`: 82 passed.
+- 18 small edits, each in a scratch copy (deleted afterwards), to see whether the tests notice; an unedited control copy passed.
+- The page code was driven in Node with a fake document for the typing and idle cases.
+- No browser was used here. The coordinator reports a real-browser check over local http.
+- **Still open, with the owner:** the T24e acceptance check of opening the page from `file://` with the network off.
 
-| Finding | Status |
-|---|---|
-| 1 duplicated rules not pinned | fixed: both copies are compared with their originals (5 environments, 25 tty values); `_tty_key` is ASCII only |
-| 2 doctor tests that tested nothing | fixed: the hostile line is the newest; the window row and both direction rows are asserted |
-| 3 huge coordinate in doctor | fixed: dropped in `glance._parse` (above 1e9); `locate` runs at most once per doctor run |
-| 4 first event skipped with no cursor and no log | accepted, now in README "Known gaps" |
-| 5 "no garden events seen" wording | fixed in code, see nit R2 |
-| 6 monitor name in design A.6 | fixed |
-| 7 README privacy bullet | fixed |
+## Earlier findings
 
-### The change to `tests/test_r5_e2e.py`
+| # | Status | Evidence |
+|---|---|---|
+| 1 badge on sleep | fixed | `shell.js:173` copies the engine's badge; removing it fails 3 tests |
+| 2 screen reader | fixed | `role="status"` line, set through `textContent` only when the text changes |
+| 3 untested wiring | fixed | all four edits named in the finding now fail the suite; the fake document is built from the real `index.html` |
+| 4 false wake line | fixed | `shell.js:154` |
+| 5 Ctrl-C history | fixed | `shell.js:164`; the unused engine call is gone |
+| 6 input handling | mostly fixed | submit, `input` and Ctrl-Shift-C are done; composition is nit A |
+| 7 real idle time | partly fixed | works for quick buttons and a bare Enter, not for typed commands: nit B |
+| 8 command table | skipped | design choice, not counted; the choice should still be noted in the design |
+| 9 output focus | fixed | `tabindex`, label and focus ring |
+| 10 weak checks | partly fixed | CSP and reduced motion are now caught; the rest is nit C |
 
-**It does not hide a real product bug in what these tests check.** `R()` waits for a new probe line, not for a particular face, and the probe is written by the shell once per prompt, after the goblin has set its segment. If that new line has the wrong face, the test still fails.
+## Remaining nits
 
-Checked with scratch tests (not committed), on `/bin/bash` and zsh:
-- Goblin made to treat the command after `goblin sleep` as a `goblin` command (gives the same symptom, sleepy instead of snort): the new test fails in both shells.
-- `goblin prompt` made to fail on that command (empty segment): the new test fails in both shells.
-- Forced race in bash (one stray prompt marker, `goblin prompt` slowed by 1.5 s): the old `R()` reads the old sleepy line, the new `R()` reads snort. This is exactly the reported symptom, so the test race is a sufficient explanation. It is not proof that this is what happened in the failed runs, because the stray marker was injected.
+A. **nit** `shell.js:314` and `:285`: the composition guards have two gaps.
+   - The form's `submit` listener ignores the event while `composing` is true. A soft keyboard that keeps a word in composition and submits before `compositionend` gets no reaction: in the Node probe the command did not run and the text stayed. Whether a real phone keyboard does this was not checked. Fix: drop the guard on line 314, since a submit event is already a request to run; try one command on an Android phone.
+   - Safari can send `compositionend` before the confirming Enter, with `isComposing` false and `keyCode` 229. That order still runs the half-typed line in the probe. Fix: also return early when `e.keyCode === 229`.
+B. **nit** `shell.js:274` (`touch`): with a late timer, the first typed key resets `lastActive`, so the gap is lost before Enter. Probe: 60 s gap, type `true`, Enter gives `ok`; Enter alone on the same text gives `snort`. Fix: in `touch`, if the gap is 20 s or more, call `sh.tick(gap)` and `paint()` before updating `lastActive`.
+C. **nit** `tests/shell.test.mjs`: these edits leave all 82 tests green.
+   - `shell.js:274`, `lastActive` not updated on a key: someone who types for over 20 s would get a false snort. `shell.js:268`, not updated after a command, also survives.
+   - `shell.js:285` and `:314`, either use of `composing` removed.
+   - Error lines shown as plain output, and the love colour changed in the class map or in the CSS (left over from finding 10).
+   - Fix: add a test that types a key at 15 s and runs `true` at 25 s without a snort, one for the composition events, and assert one `err` line and the colour class of each mood.
+D. **nit** `tests/shell.test.mjs` ("a late timer still gives a snort"): the first two cases check `pet` giving love and `norminette` giving no wake line, not a snort. The second one moves the clock 25 s and asserts the line is absent, which reads as the opposite of the title. Fix: keep the third case, and move or rename the others.
 
-`idle_minutes=1` is also safe, and makes the test stricter: with 3 s, a slow run could get snort from the idle gap alone; now snort can only come from waking after `goblin sleep`. The idle gap itself is still tested at 3 s by the `ac5` tests.
+## Checked, no new finding
 
-What it does loosen: a prompt up to 5 s late no longer fails here. These tests never set a speed limit; `test_hotpath` covers the hot path.
-
-### Nits
-
-- **R1 nit** `tests/test_r5_e2e.py:145` (`R`): when no new probe line comes within 5 s, `R` returns silently and `last()` gives the old line. Where two steps in a row expect the same face (zsh `goblin pet` then `goblin feed`, both love), a missing prompt would pass. This gap existed before the change. Fix: `assert len(probes(s)) > n, "no new prompt after %r" % line` after the loop.
-- **R2 nit** `01_architecture/output/design-v1.1.md:170`: still shows the old text "no garden events seen"; the code now says "no garden events in the last part of the log". Fix the design line.
-- **R3 nit** `tests/test_r11_glance_e2e.py:290`, `test_doctor_huge_coordinate_and_locate_once`: it calls `_doctor_window` once, so `len(calls) == 1` is always true, and the "run once" logic in `cmd_doctor` is not tested. Fix: make `locate` raise, call `cmd_doctor()`, and assert one call and two "could not run" rows.
-
-No names, private emails or local paths in the diff; the commit uses the GitHub handle and noreply address.
+- One Enter runs one command: the keydown handler prevents the default, so the form does not submit as well. Quick buttons are `type="button"` and outside the form.
+- The status text is built from the mood and a number, never from typed text. There is no new HTML sink, and the CSP is unchanged.
+- The added lines contain no local paths or email addresses.
