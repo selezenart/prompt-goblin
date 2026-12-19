@@ -1,19 +1,12 @@
-# Recording docs/goblin.gif
+# How docs/goblin.gif is made
 
-The README points to `docs/goblin.gif`. The file does not exist yet: the owner records it once the code works.
+The GIF shows the web demo ([prompt-goblin-demo](https://github.com/selezenart/prompt-goblin-demo)) playing its fixed 19-second show. A script makes it, so nobody has to record a screen:
 
-Suggested shot list (about 15 seconds, small terminal, e.g. 70x12):
+```bash
+node _tools/record_demo_gif.mjs
+```
 
-1. A clean prompt with the goblin: `(o . o)`.
-2. `true` then `make` (happy), then `false` (sad, with `[1]`).
-3. `goblin pet` (love).
-4. Optional: wait for idle with `idle_minutes = 0.1` in the config to show the goblin falling asleep.
-
-Option A, asciinema + agg:
-
-    asciinema rec goblin.cast
-    agg goblin.cast docs/goblin.gif
-
-Option B, vhs: write a `goblin.tape` file with `Output docs/goblin.gif`, a few `Type` and `Enter` lines, then run `vhs goblin.tape`.
-
-Keep the file under about 1 MB. Do not show a real username, repo name or commit message in the recording.
+- Needs Node 22 or newer, Google Chrome, and the demo checked out next to this repo (or `--demo DIR`).
+- It uses an invisible Chrome with a throw-away profile and the network blocked, and its own clock, so the timing is the same every time. It takes about a minute.
+- The result is about 1280x842 and 130 KB. Keep it under 1 MB.
+- Run it again after the demo's look or its show changes, and look at the result before committing.

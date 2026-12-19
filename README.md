@@ -157,9 +157,9 @@ When commit-garden (v1.1 or newer) grows or wilts its plant, it writes a `garden
 - bash: if you add to `PROMPT_COMMAND` after the goblin's `eval`, bash-preexec misses the first command you type in that shell (upstream behaviour). Put the `eval "$(goblin init bash)"` line last in `.bashrc`.
 - A `PROMPT_COMMAND` or theme that rebuilds `PS1` after the goblin drops the prefix. Use `GOBLIN_PLACEMENT=none`.
 
-## Recording the GIF
+## The GIF
 
-`docs/goblin.gif` is recorded by the owner; see `docs/README-gif.md`.
+`docs/goblin.gif` is made by a script from the web demo; see `docs/README-gif.md`.
 
 ## Event contract v1
 
