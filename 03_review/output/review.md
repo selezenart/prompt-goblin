@@ -36,3 +36,18 @@ Run for this review (Node 24, macOS):
 - **Palette:** at most 255 colours (0-254), so transparent index 255 never clashes.
 - **Frames:** the disposal mode fits the "same as before" pixels. Unchanged frames add to the delay, and the last one is held for 2.5 s.
 - **Docs:** the size, the 19 s length and "about a minute" match the runs. `demo-check.md` says openly that a real phone and a screen reader were not checked.
+
+## Re-review (fix round 1)
+
+Scope: commit f68dfdc, checked against the findings above, and its diff for new issues.
+
+**Verdict: APPROVED (0 blocker, 0 should-fix, 1 nit left open).**
+
+| Finding | Status | How it was checked |
+|---|---|---|
+| 1. Silent exit 0 and leftover profile | fixed | Run again with stand-ins for Chrome: killed at start, gone after connecting, not executable, and hung while ignoring SIGTERM (stopped with SIGINT, ended by SIGKILL after 5 s). Each exits 1 with a message and leaves no profile or GIF; the hung process was gone too. The 5-minute limit was only read, not waited for. |
+| 2. Cursor blinking on real time | fixed | By reading: the cursor no longer blinks, and reaching `MAX_FRAMES` is now an error. The two byte-identical runs are the coordinator's evidence; the real script was not run again here. |
+| 3. "Frame by frame (6 samples)" | fixed | The report now says every frame decodes and 6 were looked at. |
+| 4. One-shot animations (`currentTime = t`) | left open, nit | Accepted: the demo has no such animation today. |
+
+The new GIF was read with the same separate decoder: 1280x842, 73 frames, all with the right pixel count and an end code, 21.30 s in total. No new issues were found in the diff.
