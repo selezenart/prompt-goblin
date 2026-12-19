@@ -30,7 +30,7 @@ Deliberate break from ICM layout: product code lives at the repo root, not in `0
 
 - 00_brief: SOW rev. 2.3 approved by owner, 2026-12-11 (rev. 2.2: 2026-12-09).
 - 01_architecture: approved 2026-12-09 (`01_architecture/output/check.md` = pass).
-- 02_build: rounds 1-3 and 5-12 merged to `main` (#1, #3-#12). Round 4 (T08 timing gate) deferred by owner 2026-12-10. Demo repo `prompt-goblin-demo`: T24c/T24d (its PR #1), round 13 = T24e page (stacked on it): reviewed (1 fix round, APPROVED), checked in a real browser. Open there: fonts need the owner's OK to download; `file://` check by the owner. Next: round 14 = T24f (GIF mode, README, itch zip). Owner: T22g (glance check by eye), T24g, campfire SOW §6 copy, T21, T02/T08 on a 42 machine. Later: T26. Known broken link: `docs/goblin.gif`.
+- 02_build: rounds 1-3 and 5-12 merged to `main` (#1, #3-#12); round 13 text changes in #13. Round 4 (T08 timing gate) deferred by owner 2026-12-10. Demo repo `prompt-goblin-demo`: T24c/T24d merged; T24e page, fonts and round 14 = T24f (GIF mode, README, itch zip) on its branch `build/t24-gif-mode`: reviewed (1 fix round, APPROVED), played in a real browser. Next: T24g (owner: look, record `docs/goblin.gif`, itch.io), then T26 design. Owner: T22g (glance check by eye), campfire SOW §6 copy, T21, T02/T08 on a 42 machine. Known broken link: `docs/goblin.gif`.
 
 ## The one rule
 
