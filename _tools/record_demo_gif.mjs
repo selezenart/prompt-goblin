@@ -24,6 +24,7 @@ const CHROME = arg('chrome', process.env.CHROME || '/Applications/Google Chrome.
 const FRAME_CS = 8;          // 12.5 frames per second (GIF delays are in 1/100 s)
 const HOLD_CS = 250;         // keep the last frame before the loop restarts
 const MAX_FRAMES = 400;
+const TIME_LIMIT_MS = 5 * 60 * 1000;
 const VIEW = { width: 672, height: 640 }; // gives a card about 640 px wide
 
 // ---------- PNG -> RGB (8-bit, non-interlaced, as Chrome writes them) ----------
@@ -148,73 +149,94 @@ async function main() {
   if (!fs.existsSync(path.join(DEMO, 'index.html'))) throw new Error('no demo at ' + DEMO + ' (use --demo DIR)');
   if (!fs.existsSync(CHROME)) throw new Error('Chrome not found (use --chrome PATH)');
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'goblin-gif-'));
-  const chrome = spawn(CHROME, ['--headless=new', '--remote-debugging-port=0', '--user-data-dir=' + profile, '--no-first-run',
-    '--no-default-browser-check', '--disable-extensions', '--disable-sync', '--disable-background-networking', '--hide-scrollbars', 'about:blank'],
-  { stdio: ['ignore', 'ignore', 'pipe'] });
+  let chrome;
   try {
-    const url = await new Promise((ok, bad) => {
-      let s = ''; const timer = setTimeout(() => bad(new Error('Chrome did not start')), 20000);
-      chrome.stderr.on('data', (d) => { s += d; const m = /DevTools listening on (ws:\S+)/.exec(s); if (m) { clearTimeout(timer); ok(m[1]); } });
-      chrome.on('exit', () => bad(new Error('Chrome exited: ' + s.slice(-300))));
-    });
-    const ws = new WebSocket(url); await new Promise((ok, bad) => { ws.onopen = ok; ws.onerror = bad; });
-    let n = 0; const wait = new Map(), events = [], problems = [];
-    ws.onmessage = (m) => {
-      const d = JSON.parse(m.data);
-      if (d.id) { const w = wait.get(d.id); wait.delete(d.id); if (d.error) w.bad(new Error(d.error.message)); else w.ok(d.result); return; }
-      if (d.method === 'Runtime.exceptionThrown') problems.push(d.params.exceptionDetails.text);
-      if (d.method === 'Log.entryAdded' && d.params.entry.level === 'error') problems.push(d.params.entry.text);
-      events.filter((e) => e.method === d.method).forEach((e) => e.ok());
-    };
-    let session;
-    const send = (method, params = {}) => new Promise((ok, bad) => { wait.set(++n, { ok, bad }); ws.send(JSON.stringify({ id: n, method, params, sessionId: session })); });
-    const run = async (expression) => {
-      const r = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
-      if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
-      return r.result.value;
-    };
-    const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
-    session = (await send('Target.attachToTarget', { targetId, flatten: true })).sessionId;
-    for (const d of ['Page', 'Runtime', 'Log', 'Network']) await send(d + '.enable');
-    await send('Network.emulateNetworkConditions', { offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0 });
-    await send('Emulation.setDeviceMetricsOverride', { ...VIEW, deviceScaleFactor: SCALE, mobile: false });
-    await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
-    await send('Page.addScriptToEvaluateOnNewDocument', { source: CLOCK });
-    const loaded = new Promise((ok) => events.push({ method: 'Page.loadEventFired', ok }));
-    await send('Page.navigate', { url: pathToFileURL(path.join(DEMO, 'index.html')).href + '#gif' });
-    await loaded;
-    const fonts = await run('document.fonts.ready.then(() => Promise.all(["14px \\"JetBrains Mono\\"", "600 32px \\"Pixelify Sans\\"", "16px Nunito"].map((f) => document.fonts.load(f)))).then((a) => a.map((x) => x.length))');
-    if (fonts.some((x) => x !== 1)) throw new Error('a font did not load');
-    if (!await run('document.documentElement.classList.contains("gif")')) throw new Error('GIF mode did not start');
-    await run('document.getElementById("cmd").style.outline = "none"'); // no focus box in the picture
-    const r = await run('(() => { const b = document.querySelector(".nook").getBoundingClientRect(); return [b.x, b.y, b.width, b.height]; })()');
-    const clip = { x: Math.floor(r[0]), y: Math.floor(r[1]), width: Math.ceil(r[2]), height: Math.ceil(r[3]), scale: 1 };
-
-    const frames = [], faces = []; let w = 0, h = 0, quiet = 0, total = 0;
-    for (let i = 0; i < MAX_FRAMES; i++) {
-      const prompt = (await run('__advance(' + (i ? FRAME_CS * 10 : 0) + ')')).trim();
-      if (faces.at(-1) !== prompt) faces.push(prompt);
-      await run('new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok)))');
-      const shot = decodePng(Buffer.from((await send('Page.captureScreenshot', { format: 'png', clip })).data, 'base64'));
-      w = shot.w; h = shot.h; total += FRAME_CS;
-      const last = frames.at(-1);
-      if (last && last.px.every((c, k) => c === shot.px[k])) { last.cs += FRAME_CS; quiet++; } else { frames.push({ px: shot.px, cs: FRAME_CS }); quiet = 0; }
-      if (prompt.includes('*snort*') && quiet >= 3) break;
-    }
-    if (!faces.at(-1).includes('*snort*')) throw new Error('the show did not reach the snort: ' + faces.at(-1));
-    if (problems.length) throw new Error('page errors: ' + problems.join(' | '));
-    frames.at(-1).cs = HOLD_CS;
-    const { gif, colours } = encodeGif(frames, w, h);
-    fs.mkdirSync(path.dirname(OUT), { recursive: true });
-    fs.writeFileSync(OUT, gif);
-    console.log(path.relative(process.cwd(), OUT) + ': ' + w + 'x' + h + ', ' + frames.length + ' frames, ' + (total / 100).toFixed(1) + ' s + hold, '
-      + Math.round(gif.length / 1024) + ' KB, ' + colours + ' colours');
-    console.log('faces: ' + faces.join('  ->  '));
-    ws.close();
+    chrome = spawn(CHROME, ['--headless=new', '--remote-debugging-port=0', '--user-data-dir=' + profile, '--no-first-run',
+      '--no-default-browser-check', '--disable-extensions', '--disable-sync', '--disable-background-networking', '--hide-scrollbars', 'about:blank'],
+    { stdio: ['ignore', 'ignore', 'pipe'] });
+  } catch (e) { fs.rmSync(profile, { recursive: true, force: true }); throw e; }
+  // One promise that fails when Chrome dies, cannot start, hangs, or the user presses Ctrl-C.
+  let give_up; const trouble = new Promise((_, bad) => { give_up = (m) => bad(new Error(m)); });
+  trouble.catch(() => {});
+  const closed = new Promise((ok) => { chrome.once('close', ok); chrome.once('error', ok); });
+  chrome.once('error', (e) => give_up('Chrome could not start: ' + e.message));
+  chrome.once('exit', (code, sig) => give_up('Chrome stopped unexpectedly (' + (sig || 'exit ' + code) + ')'));
+  const limit = setTimeout(() => give_up('took longer than 5 minutes'), TIME_LIMIT_MS);
+  const onSignal = () => give_up('stopped by the user');
+  process.once('SIGINT', onSignal); process.once('SIGTERM', onSignal);
+  try {
+    await Promise.race([record(chrome, give_up), trouble]);
   } finally {
-    const gone = new Promise((ok) => chrome.exitCode !== null ? ok() : chrome.once('exit', ok));
-    chrome.kill(); await gone;
+    clearTimeout(limit); process.off('SIGINT', onSignal); process.off('SIGTERM', onSignal);
+    chrome.kill();
+    const hard = setTimeout(() => chrome.kill('SIGKILL'), 5000);
+    await closed; clearTimeout(hard);
     fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }
 }
-main().catch((e) => { console.error('error: ' + e.message); process.exitCode = 1; });
+
+async function record(chrome, give_up) {
+  const url = await new Promise((ok, bad) => {
+    let s = ''; const timer = setTimeout(() => bad(new Error('Chrome did not start')), 20000);
+    chrome.stderr.on('data', (d) => { s += d; const m = /DevTools listening on (ws:\S+)/.exec(s); if (m) { clearTimeout(timer); ok(m[1]); } });
+  });
+  const ws = new WebSocket(url); await new Promise((ok, bad) => { ws.onopen = ok; ws.onerror = () => bad(new Error('no connection to Chrome')); });
+  ws.onclose = () => give_up('lost the connection to Chrome');
+  let n = 0; const wait = new Map(), events = [], problems = [];
+  ws.onmessage = (m) => {
+    const d = JSON.parse(m.data);
+    if (d.id) { const w = wait.get(d.id); wait.delete(d.id); if (d.error) w.bad(new Error(d.error.message)); else w.ok(d.result); return; }
+    if (d.method === 'Runtime.exceptionThrown') problems.push(d.params.exceptionDetails.text);
+    if (d.method === 'Log.entryAdded' && d.params.entry.level === 'error') problems.push(d.params.entry.text);
+    events.filter((e) => e.method === d.method).forEach((e) => e.ok());
+  };
+  let session;
+  const send = (method, params = {}) => new Promise((ok, bad) => { wait.set(++n, { ok, bad }); ws.send(JSON.stringify({ id: n, method, params, sessionId: session })); });
+  const run = async (expression) => {
+    const r = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+    if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
+    return r.result.value;
+  };
+  const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
+  session = (await send('Target.attachToTarget', { targetId, flatten: true })).sessionId;
+  for (const d of ['Page', 'Runtime', 'Log', 'Network']) await send(d + '.enable');
+  await send('Network.emulateNetworkConditions', { offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0 });
+  await send('Emulation.setDeviceMetricsOverride', { ...VIEW, deviceScaleFactor: SCALE, mobile: false });
+  await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+  await send('Page.addScriptToEvaluateOnNewDocument', { source: CLOCK });
+  const loaded = new Promise((ok) => events.push({ method: 'Page.loadEventFired', ok }));
+  await send('Page.navigate', { url: pathToFileURL(path.join(DEMO, 'index.html')).href + '#gif' });
+  await loaded;
+  const fonts = await run('document.fonts.ready.then(() => Promise.all(["14px \\"JetBrains Mono\\"", "600 32px \\"Pixelify Sans\\"", "16px Nunito"].map((f) => document.fonts.load(f)))).then((a) => a.map((x) => x.length))');
+  if (fonts.some((x) => x !== 1)) throw new Error('a font did not load');
+  if (!await run('document.documentElement.classList.contains("gif")')) throw new Error('GIF mode did not start');
+  // No focus box in the picture, and a cursor that does not blink: blinking runs on real time.
+  await run('(() => { const c = document.getElementById("cmd").style; c.outline = "none"; if (CSS.supports("caret-animation", "manual")) c.setProperty("caret-animation", "manual"); else c.caretColor = "transparent"; })()');
+  const r = await run('(() => { const b = document.querySelector(".nook").getBoundingClientRect(); return [b.x, b.y, b.width, b.height]; })()');
+  const clip = { x: Math.floor(r[0]), y: Math.floor(r[1]), width: Math.ceil(r[2]), height: Math.ceil(r[3]), scale: 1 };
+
+  const frames = [], faces = []; let w = 0, h = 0, quiet = 0, total = 0;
+  for (let i = 0; i < MAX_FRAMES; i++) {
+    const prompt = (await run('__advance(' + (i ? FRAME_CS * 10 : 0) + ')')).trim();
+    if (faces.at(-1) !== prompt) faces.push(prompt);
+    await run('new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok)))');
+    const shot = decodePng(Buffer.from((await send('Page.captureScreenshot', { format: 'png', clip })).data, 'base64'));
+    w = shot.w; h = shot.h; total += FRAME_CS;
+    const last = frames.at(-1);
+    if (last && last.px.every((c, k) => c === shot.px[k])) { last.cs += FRAME_CS; quiet++; } else { frames.push({ px: shot.px, cs: FRAME_CS }); quiet = 0; }
+    if (prompt.includes('*snort*') && quiet >= 3) break;
+    if (i === MAX_FRAMES - 1) throw new Error('the show did not settle within ' + MAX_FRAMES + ' frames');
+  }
+  if (!faces.at(-1).includes('*snort*')) throw new Error('the show did not reach the snort: ' + faces.at(-1));
+  if (problems.length) throw new Error('page errors: ' + problems.join(' | '));
+  frames.at(-1).cs = HOLD_CS;
+  const { gif, colours } = encodeGif(frames, w, h);
+  fs.mkdirSync(path.dirname(OUT), { recursive: true });
+  fs.writeFileSync(OUT, gif);
+  console.log(path.relative(process.cwd(), OUT) + ': ' + w + 'x' + h + ', ' + frames.length + ' frames, ' + (total / 100).toFixed(1) + ' s + hold, '
+    + Math.round(gif.length / 1024) + ' KB, ' + colours + ' colours');
+  console.log('faces: ' + faces.join('  ->  '));
+  ws.onclose = null; ws.close();
+}
+
+main().catch((e) => { console.error('error: ' + e.message); process.exit(1); });

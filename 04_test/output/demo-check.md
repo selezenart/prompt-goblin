@@ -10,5 +10,5 @@
 | Reduced motion | pass | automated tests only |
 | Real phone, especially Android keyboards | not checked | owner |
 | Screen reader | not checked | status line text covered by tests |
-| `docs/goblin.gif` | pass | made by script, decoded and looked at frame by frame (6 samples) |
+| `docs/goblin.gif` | pass | made by script; every frame decodes, 6 of them looked at |
 | itch.io upload | open | owner |
