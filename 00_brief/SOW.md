@@ -43,10 +43,10 @@ Python 3.9+ (check what the 42 machines have in milestone 1 and lower the minimu
 ## 4. User experience
 
 ```
-artem@mac ~/libft $                                  (^ v ^)   # last command ok (RPROMPT, zsh default)
-artem@mac ~/libft $                              [2] (; _ ;)   # last command failed with exit 2
-artem@mac ~/libft $                              [1] (O _ O)!  # norminette found errors
-artem@mac ~/libft $                                (- . -) z   # idle, redrawn live (zsh)
+guest@mac ~/libft $                                  (^ v ^)   # last command ok (RPROMPT, zsh default)
+guest@mac ~/libft $                              [2] (; _ ;)   # last command failed with exit 2
+guest@mac ~/libft $                              [1] (O _ O)!  # norminette found errors
+guest@mac ~/libft $                                (- . -) z   # idle, redrawn live (zsh)
 ```
 
 - The goblin is a **prompt segment** (a short string), not a whole prompt.

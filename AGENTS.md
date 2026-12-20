@@ -30,7 +30,7 @@ Deliberate break from ICM layout: product code lives at the repo root, not in `0
 
 - 00_brief: SOW rev. 2.3 approved by owner, 2026-12-11 (rev. 2.2: 2026-12-09).
 - 01_architecture: approved 2026-12-09 (`01_architecture/output/check.md` = pass).
-- 02_build: rounds 1-3 and 5-11 merged to `main` (#1, #3-#11). Round 4 (T08 timing gate) deferred by owner 2026-12-10. Round 12 (T22f: glance wired into prompt, record, doctor, hooks) on `build/round-12`: reviewed (1 fix round, APPROVED) + tested: pass. Demo repo `prompt-goblin-demo` (T24b) exists; T24c/T24d on its branch `build/t24-sprites-engine`: APPROVED. Next: round 13 = T24e (demo page); owner: T22g (glance check by eye). Owner: campfire SOW §6 copy, T21, T02/T08 on a 42 machine. Later: T24f, T24g, T26. Known broken link: `docs/goblin.gif`.
+- 02_build: rounds 1-3 and 5-12 merged to `main` (#1, #3-#12); round 13 text changes in #13. Round 4 (T08 timing gate) deferred by owner 2026-12-10. Demo repo `prompt-goblin-demo`: T24c-T24f merged (its #1, #3). T24g: look approved by the owner, `docs/goblin.gif` made by `_tools/record_demo_gif.mjs` (`04_test/output/demo-check.md`); open: itch.io upload (owner). Next: T26 design. Owner: T22g (glance check by eye), campfire SOW §6 copy, T21, T02/T08 on a 42 machine.
 
 ## The one rule
 
