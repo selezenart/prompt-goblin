@@ -1,60 +1,25 @@
-# Review: Round 17, T27a (`goblin status --animate`), third review
+# Review: Round 19, T28a (the goblin greets a new terminal)
 
-Scope: the fixes for the last two findings, uncommitted on top of eb8f65b (`tests/test_t27_acceptance.py`, `design-t27.md`). Product code is unchanged since eb8f65b, so the results of the second review below still hold.
+Scope: `git diff 0371863..HEAD` on `build/round-18` (one commit, f7e3a23): `cli.py`, `state.py`, both hooks, `README.md`, new `tests/test_greet.py`. Checked against `design-t28.md` (approved), the T28a entry in `tasks.md` and `02_build/output/T28a.md`.
 
-**Verdict: APPROVED (0 blocker, 0 should-fix, 1 nit).**
+**Verdict: APPROVED (0 blocker, 0 should-fix, 4 nits).**
 
 ## Findings
 
-1. **nit** `tests/test_t27_acceptance.py:98` (`test_ctrl_c_soon_after_the_first_frame[0]`): with delay 0 the Ctrl-C comes right after the first frame. Design section 4 lists that moment as a limit where an old frame may stay, and the test would then fail. It did not happen in 250 runs without extra load, so this is only a possible rare flake. Suggestion if it ever fails: use `wait=2` for that case.
+1. **nit** `src/prompt_goblin/hooks/bash.sh:123`, `src/prompt_goblin/hooks/zsh.sh:155`: the greeting `if` is now the last command of the eval'ed text, so the exit status of `goblin status --brief` becomes the status of the hook. Before this change the hook always ended with status 0. I tested this with a stub `goblin` whose `status` exits 3 (and `init` runs the real one). In bash with `set -e` the new shell exits before the first prompt (bash 5 and /bin/bash 3.2). In zsh, `eval "$(goblin init zsh)"` returns 3, and a prompt that shows `%?` shows that status on the first prompt. The real `main()` always returns 0, so this only happens when the interpreter is killed or broken just after `init` worked. It is unlikely, but under `set -e` the user loses the terminal. Suggestion: end the statement with `command goblin status --brief </dev/null 2>/dev/null || :`. This does not touch the prompt functions.
+2. **nit** `src/prompt_goblin/hooks/zsh.sh:1-2`, `src/prompt_goblin/hooks/bash.sh:1-2`: the header comments still say `goblin init` prepends only `__GOBLIN_IDLE_S` and `__GOBLIN_PLACEMENT`. Suggestion: add `__GOBLIN_GREET`.
+3. **nit** `src/prompt_goblin/cli.py:387-394`: the brief branch copies the write-with-`UnicodeEncodeError`-fallback block from lines 404-409. Also, the `config` and `events` imports on line 383 are not needed on this path. Suggestion: move the write into a small helper (for example `_write_text(text)`) that both branches call, so the two fallbacks cannot drift apart.
+4. **nit** `tests/test_greet.py`: no test runs the greeting under `set -u` (bash) or `setopt NO_UNSET` (zsh). If the `-` in `${__GOBLIN_GREET-}` / `${GOBLIN_GREETED_TTY-}` is dropped, nothing fails. I checked these cases by hand (see below). Suggestion: one parametrised pty case that puts `set -u` (zsh: `setopt NO_UNSET`) before the `eval` and expects one greeting and a prompt.
 
-## Findings of the second review
+## What was checked (no finding)
 
-| Finding | State |
-|---|---|
-| Flaky `test_early_ctrl_c[0.05]`, fixed waits in the signal and real-tick tests | fixed: the tests wait for whole frames, so a slow Python start no longer matters. The checks are as strict as before. Ctrl-C before the first frame is no longer tested; that is acceptable, its result depends on Python's start-up |
-| Design did not name the lost shell lines after a half-read frame | fixed: one sentence in section 4 |
-
-`test_t27_acceptance.py`: 11 passed in 6.6 s.
-
-## Findings of the first review
-
-| Finding | State |
-|---|---|
-| 1. Erase after Ctrl-Z deletes the shell's lines | fixed: `bg`, `fg` in a narrow window, and `fg` with a quick Ctrl-C keep them in zsh and bash |
-| 2. Cursor stays hidden after Ctrl-C in a half-read frame | fixed: visible in 4 of 4 (20, 100, 300, 600 bytes read) |
-| 3. Debug traceback erased | fixed, with a test |
-| 4. First-frame window | documented in design section 4 |
-| 5. Tests loop forever instead of failing | fixed: the "8 rows allowed" fault now fails |
-| 6. `put_beside` | folded back into `beside` |
-| 7. T27a note | updated |
-| Tester: second Ctrl-C cuts off the status | fixed, see below |
-
-## Second review: the Ctrl-C handler (`cli.py:355-360`)
-
-| Check | Result |
-|---|---|
-| Three SIGINT in a row, 40 runs each on Python 3.14 and 3.9.6 | always exit 0, full status, no error text |
-| Two Ctrl-C 1 to 100 ms apart, 36 runs | always exit 0, no traceback; an old frame stayed above the status in 2 (design section 4) |
-| Scope | installed only for `--animate` on a terminal; the process ends right after the status, so nothing else sees it. Plain `goblin status` and the prompt are unchanged |
-| Animation does not start (`color = false`, too small) | by reading: the first Ctrl-C ends the command with exit 0, as before |
-| Output blocked (terminal not reading, or Ctrl-S), then Ctrl-C twice | ends with exit 0 at once: Ctrl-C empties the queue and resumes output. If the status itself ever blocked, Ctrl-\ or SIGTERM still work |
-
-## Second review: new tests
-
-| Fault in a scratch copy | Caught |
-|---|---|
-| erase also after Ctrl-Z | 3 fail (one pure, zsh, bash) |
-| no "show" in the erase | 2 fail |
-| second Ctrl-C not ignored | 1 fails |
-| 8 rows allowed | 2 fail, no hang |
-
-- The `bg` test waits for text and compares with the screen model; it found the fault in both shells. Nothing in it is macOS-only.
-- The half-read-frame test should not be flaky on Linux (by reading). Linux may keep more of the unread output, so there it may pass without the fix; macOS catches it.
-- `test_animate.py`, `test_status_animate.py`, `test_sprites.py`: 98 passed in 11 s. `test_status_animate.py` with 24 busy processes: 2 of 2 runs passed.
-
-Privacy: diff and commit author/message have no names, emails or local paths.
-
-Not checked: Linux, a real terminal by eye (T27b), tmux and screen, the full suite.
+- **Design match**: `--brief` prints `_status_head(mood, _status_lines(st))` only, with the same fallbacks (pixels / text face / plain when piped), and `--animate` still plays first. `DEFAULT_CONFIG["greet"] = False`. The third header line is `__GOBLIN_GREET=1` only when the value is exactly `True`. The hook statements match design 1.4 word for word (plus `${__GOBLIN_GREET-}`), and each one is the last statement inside the outer `if`. README has the three changes of section 5, word for word, with the paragraph at the end of "Turn it on".
+- **Unchanged paths**: the diff of both hooks only adds two lines at the end, so `precmd`, `preexec` and the definitions stay byte for byte the same. `goblin prompt` and `goblin record` are not touched (`test_hotpath.py` passes). Plain and piped `goblin status` go through the same code as before (`brief` defaults to False). With `greet` off, the init output only gains `__GOBLIN_GREET=`. The `[[ ]]` test fails at its first operand, so no process starts and the hook still ends with status 0.
+- **Shell safety** (pty, isolated HOME/ZDOTDIR/XDG/USELESS_FRIENDS_EVENTS, temporary copies only): greeting once with a normal prompt under zsh `set -u`, `set -e`, `NO_UNSET`, `KSH_ARRAYS`, `SH_WORD_SPLIT`, and under bash 5 and /bin/bash 3.2 with `set -u` and `set -e`. A shell function called `goblin` is skipped by `command`, and the greeting still shows. An alias called `goblin` already breaks `$(goblin init …)` itself; that is old behaviour and not new here. If `goblin` is missing from PATH, the outer guard skips the whole body. A slow goblin (2 s stub) only delays the prompt; stdin is `/dev/null` and stderr is muted. Ctrl-C while Python is running: `main()` catches it, and the rest of the rc file still runs in both shells. Ctrl-C before Python's handler is set stops the rc file, the same as for any other rc command (design 7).
+- **Print-once guard** (design section 2): new pty greets, and so does a different inherited `GOBLIN_GREETED_TTY`. `source` again, `exec`, and a nested shell stay silent (all of these are in the tests). `zsh -c`/`bash -c` are silent through the interactive guard, and a pipe is silent through `-t 1` (also tested, with a control case that does greet). tmux: a new pane gets a new pty, so it differs from the inherited value. That follows from the guard; the owner checks it by hand in T28b.
+- **Config cache**: `config._cache_current` requires every `DEFAULT_CONFIG` key, so an old `config.cache.json` without `greet` gets recompiled once. `_valid_config_value` accepts the bool.
+- **Python 3.9**: no new syntax or library calls (`is True`, `%` formatting, argparse `store_true`).
+- **Tests**: `tests/test_greet.py` + `tests/test_hotpath.py`: 29 passed in 8.0 s, and no process was left running. The tests wait for text, not for fixed times, with a 20 s timeout per step, so slow CI should not make them flaky. Dropping the `export`, the terminal comparison or `-t 1`, or using a flag-only guard, would each make a test fail.
+- **Privacy**: no names, email addresses or absolute local paths in the diff.
 
 APPROVED
