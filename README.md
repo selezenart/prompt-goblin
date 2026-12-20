@@ -41,6 +41,8 @@ By default the goblin shows in `RPROMPT` (zsh) or as a prefix of `PS1` (bash). T
 
 To see the goblin once when a terminal opens, set `greet = true` in the config file (see Configuration). It shows in each new window, tab, tmux pane or IDE terminal, never again in the same terminal (not after `source ~/.zshrc`, `exec zsh` or a nested shell) and never above later prompts. It costs about 35 ms at start-up. With powerlevel10k's instant prompt, leave it off: p10k warns about output during start-up.
 
+In zsh the greeting moves: it blinks above the first prompt while you type, until you press Enter (then the still picture stays above the line), or until the sleepy time (`idle_minutes`) has passed. Only the shell draws it, so typing, completion and editing work as usual. bash keeps the still greeting, and so does a terminal without colour (`NO_COLOR`), with `color = false`, under 14 lines high or too narrow.
+
 To see the pixel goblin again whenever its mood changes, set `redraw = true`. The goblin and its two lines are drawn once above the next prompt after a command that changed the stored mood (a failed command, a commit, `goblin pet`), not above every prompt, and never in the first prompt of a terminal. With `greet = true` a new terminal also wakes the goblin with a fresh `ok` mood (counters stay). A prompt where the mood changed takes about 35 ms longer; all other prompts cost one string compare.
 
 ## Using it with a prompt framework

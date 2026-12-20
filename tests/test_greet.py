@@ -103,6 +103,7 @@ def test_greets_once_then_silent(tmp_path, shell, bash):
         assert t.first.count(GREET) == 1
         assert "mood      " in t.first
         assert t.first.count("\n") >= 8                       # the 8-row pixel goblin
+        t.run("true")                                          # T31: in zsh the first greeting moves (redraws) until here
         again = "source %s" % t.rc
         assert GREET not in t.run(again)                      # same shell, loaded again
         t.child.sendline("exec %s" % ("zsh -d -i" if shell == "zsh" else "%s --noprofile --rcfile %s -i" % (t.cmd, t.rc)))

@@ -386,7 +386,31 @@ def _needs_wake() -> bool:
     return st["mood"] != "ok" or st["mood_age"] != 0
 
 
-def cmd_status(animate: bool = False, brief: bool = False, wake: bool = False) -> None:
+def _live_output(st: dict, head: list, cols: int, lines: int) -> str:
+    """`status --brief --live` (design-t31 section 2.1): "pglive <width> <hundredths>..." then 8 lines per
+    step, ready for a zsh PROMPT (`%{...%}` around escapes, `%` doubled). "" when it cannot move."""
+    import re
+
+    from . import animate, config, sprites
+
+    level = sprites.color_level(os.environ)
+    if not level or not config.load_config().get("color", True) or lines < 14:
+        return ""
+    "\u2584".encode(getattr(sys.stdout, "encoding", None) or "ascii")      # UnicodeError: caught by the caller
+    loop = animate.MOVES.get(st["mood"], animate.STILL)
+    width = sprites.SIZE + sprites.GAP + max([len(t) for t in head] or [0]) + max(m[3] for m in loop)
+    if width > cols:
+        return ""
+    esc = re.compile("(?:" + sprites.ESC + r"\[[0-9;?]*[A-Za-z])+")
+    steps = animate.steps(st["mood"], level, head)
+    out = ["pglive %d %s" % (width, " ".join(str(d) for d, _l in steps))]
+    for _d, rows in steps:
+        out += [esc.sub(lambda m: "%{" + m.group(0) + "%}", row.replace("%", "%%")) for row in rows]
+    return "\n".join(out) + "\n"
+
+
+def cmd_status(animate: bool = False, brief: bool = False, wake: bool = False, live: bool = False,
+               cols: int = 0, lines: int = 0) -> None:
     """Mood, counters, last 5 events as stored, and the file paths. Never raises. Read-only except
     `wake`. `brief`: only the first two lines (with the goblin), for the greeting of a new terminal.
     `wake` (with `brief`): first make the stored mood fresh (ok, age 0) if it is not; counters stay."""
@@ -403,6 +427,12 @@ def cmd_status(animate: bool = False, brief: bool = False, wake: bool = False) -
 
         st = state.load_state()
         head = _status_lines(st)
+        if brief and live:
+            try:
+                sys.stdout.write(_live_output(st, head, cols, lines))
+            except (UnicodeError, LookupError):
+                pass
+            return
         if brief:
             text = "\n".join(_status_head(st["mood"], head)) + "\n"
             try:
@@ -811,12 +841,15 @@ def _dispatch_other(argv: list) -> None:
             sp.add_argument("--animate", action="store_true")
             sp.add_argument("--brief", action="store_true")
             sp.add_argument("--wake", action="store_true")
+            sp.add_argument("--live", action="store_true")
+            sp.add_argument("--cols", type=int, default=0)
+            sp.add_argument("--lines", type=int, default=0)
     ns = p.parse_args(argv)
     table = {"pet": cmd_pet, "feed": cmd_feed,
              "sleep": cmd_sleep, "status": cmd_status, "doctor": cmd_doctor}
     fn = table.get(ns.cmd)
     if fn is cmd_status:
-        cmd_status(ns.animate, ns.brief, ns.wake)
+        cmd_status(ns.animate, ns.brief, ns.wake, ns.live, ns.cols, ns.lines)
     elif fn:
         fn()
 
