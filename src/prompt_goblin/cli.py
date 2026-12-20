@@ -319,6 +319,23 @@ def _clean(v) -> str:
     return "".join(c if (c.isprintable() and c not in "\x7f") else "?" for c in str(v))[:300]
 
 
+def _status_head(mood_name: str, head: list) -> list:
+    """On a terminal: the sprite beside `head`, else the text face. Any error: `head` unchanged."""
+    try:
+        if not sys.stdout.isatty():
+            return head
+        from . import config, faces, sprites
+
+        if config.load_config().get("color", True):
+            rows = sprites.beside(mood_name, head, sys.stdout, os.environ)
+            if rows is not None:
+                return rows
+        return [head[0] + "  " + faces.render_plain(mood_name, None)] + head[1:]
+    except Exception:
+        _debug()
+        return head
+
+
 def cmd_status() -> None:
     """Mood, counters, last 5 events as stored, and the file paths. Read-only; never raises."""
     try:
@@ -326,9 +343,10 @@ def cmd_status() -> None:
 
         st = state.load_state()
         c = st["counters"]
-        lines = ["mood      %s (age %d)" % (st["mood"], st["mood_age"]),
-                 "counters  commands=%d fails=%d commits=%d pets=%d"
-                 % (c["commands"], c["fails"], c["commits"], c["pets"])]
+        head = ["mood      %s (age %d)" % (st["mood"], st["mood_age"]),
+                "counters  commands=%d fails=%d commits=%d pets=%d"
+                % (c["commands"], c["fails"], c["commits"], c["pets"])]
+        lines = []
         recent = events.read_recent(5)
         lines.append("last events (%d):" % len(recent) if recent else "last events: none")
         for o in recent:
@@ -337,7 +355,12 @@ def cmd_status() -> None:
                                                              separators=(",", ":")))))
         lines += ["events    " + events.events_path(), "config    " + config.config_path(),
                   "state     " + state.state_path()]
-        sys.stdout.write("\n".join(lines) + "\n")
+        text = "\n".join(_status_head(st["mood"], head) + lines) + "\n"
+        try:
+            sys.stdout.write(text)
+        except UnicodeEncodeError:
+            enc = sys.stdout.encoding or "ascii"
+            sys.stdout.write(text.encode(enc, "replace").decode(enc))
     except Exception:
         _debug()
 

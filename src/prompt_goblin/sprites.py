@@ -1,0 +1,130 @@
+"""The 16x16 goblin as terminal cells, for `goblin status` only (never on the prompt path).
+
+The rects are the same as the demo's sprites.js (tests/data/sprites.js is a copy; a test compares them).
+Two pixels, top and bottom, make one cell: a half block, or a space with a background.
+"""
+from __future__ import annotations
+
+import os
+
+INK, WHITE, MUTE = "#1b1424", "#ffffff", "#b9a9c6"
+
+FIXED = (
+    (0, 5, 3, 2, "#8fd14f"), (13, 5, 3, 2, "#8fd14f"),
+    (1, 4, 2, 1, "#8fd14f"), (13, 4, 2, 1, "#8fd14f"),
+    (3, 3, 10, 10, "#a6e25b"),
+    (3, 12, 10, 1, "#6aa33a"),
+    (4, 3, 8, 1, "#c6f04a"),
+    (4, 13, 8, 3, "#5b3f7a"),
+)
+
+FACES = {
+    "ok": ((5, 6, 2, 2, INK), (9, 6, 2, 2, INK), (7, 10, 2, 1, INK)),
+    "happy": ((5, 7, 2, 1, INK), (9, 7, 2, 1, INK), (6, 10, 4, 1, INK), (5, 9, 1, 1, INK),
+              (10, 9, 1, 1, INK)),
+    "sad": ((5, 7, 2, 1, INK), (9, 7, 2, 1, INK), (5, 8, 1, 2, "#7fd4ff"),
+            (6, 10, 4, 1, INK), (5, 11, 1, 1, INK), (10, 11, 1, 1, INK)),
+    "panic": ((4, 5, 3, 3, WHITE), (9, 5, 3, 3, WHITE), (5, 6, 1, 1, INK), (10, 6, 1, 1, INK),
+              (6, 10, 4, 2, INK)),
+    "sleepy": ((5, 7, 2, 1, INK), (9, 7, 2, 1, INK), (7, 10, 2, 1, INK),
+               (13, 0, 2, 1, MUTE), (14, 1, 1, 1, MUTE), (14, 2, 2, 1, MUTE)),
+    "love": ((5, 6, 2, 2, "#ff5d73"), (9, 6, 2, 2, "#ff5d73"), (7, 10, 2, 1, INK), (7, 9, 1, 1, INK)),
+    "snort": ((6, 7, 1, 1, INK), (9, 5, 3, 3, WHITE), (10, 6, 1, 1, INK), (7, 10, 2, 1, INK),
+              (13, 9, 1, 1, MUTE), (14, 8, 1, 1, MUTE)),
+}
+
+XTERM = {
+    "#8fd14f": 113, "#a6e25b": 149, "#6aa33a": 71, "#c6f04a": 191, "#5b3f7a": 54,
+    "#1b1424": 234, "#ffffff": 231, "#7fd4ff": 117, "#ff5d73": 203, "#b9a9c6": 146,
+}
+
+SIZE = 16
+GAP = 2
+TEXT_ROWS = (3, 4)   # 0-based sprite rows that carry the mood and counters lines
+ESC = "\x1b"
+RESET = ESC + "[0m"
+
+
+def color_level(env) -> int:
+    """0 = no sprite, 256 = 256-colour table, 24 = 24-bit. Environment only (design-t26 section 3)."""
+    if env.get("NO_COLOR"):
+        return 0
+    term = env.get("TERM") or ""
+    if term in ("", "dumb"):
+        return 0
+    colorterm = env.get("COLORTERM") or ""
+    screen = term.startswith("screen") and not env.get("TMUX")
+    if colorterm in ("truecolor", "24bit") and not screen:
+        return 24
+    if "256color" in term:
+        return 256
+    return 0
+
+
+def _grid(mood: str):
+    face = FACES.get(mood, FACES["ok"])
+    grid = [[None] * SIZE for _ in range(SIZE)]
+    for x, y, w, h, c in FIXED + face:
+        for j in range(y, y + h):
+            for i in range(x, x + w):
+                grid[j][i] = c
+    return grid
+
+
+def _sgr(color, level: int, kind: int) -> str:
+    """Parameter string for foreground (38) or background (48)."""
+    if level == 256:
+        return "%d;5;%d" % (kind, XTERM[color])
+    return "%d;2;%d;%d;%d" % (kind, int(color[1:3], 16), int(color[3:5], 16), int(color[5:7], 16))
+
+
+def rows(mood: str, level: int) -> list:
+    """8 strings of 16 cells; each ends with a reset. Unknown mood draws the ok face."""
+    grid = _grid(mood)
+    out = []
+    for r in range(SIZE // 2):
+        top, bot = grid[2 * r], grid[2 * r + 1]
+        parts, cur = [], None
+        for x in range(SIZE):
+            t, b = top[x], bot[x]
+            if t is None and b is None:
+                ch, fg, bg = " ", None, None
+            elif t is None:
+                ch, fg, bg = "\u2584", b, None
+            elif b is None:
+                ch, fg, bg = "\u2580", t, None
+            elif t == b:
+                ch, fg, bg = " ", None, t
+            else:
+                ch, fg, bg = "\u2580", t, b
+            if (fg, bg) != cur:
+                if fg is None and bg is None:
+                    parts.append(RESET)
+                else:
+                    p = [] if fg is None else [_sgr(fg, level, 38)]
+                    if bg is not None:
+                        p.append(_sgr(bg, level, 48))
+                    parts.append(ESC + "[0;" + ";".join(p) + "m")
+                cur = (fg, bg)
+            parts.append(ch)
+        parts.append(RESET)
+        out.append("".join(parts))
+    return out
+
+
+def beside(mood: str, head: list, out, env):
+    """The 8 sprite rows with `head` (two lines) at rows 4-5, or None: no colour, not encodable, too narrow."""
+    level = color_level(env)
+    if not level:
+        return None
+    try:
+        ("\u2580\u2584").encode(getattr(out, "encoding", None) or "ascii")
+        cols = os.get_terminal_size(out.fileno()).columns
+    except (UnicodeError, LookupError, OSError, ValueError, AttributeError):
+        return None
+    if SIZE + GAP + max([len(s) for s in head] or [0]) > cols:
+        return None
+    res = rows(mood, level)
+    for row, text in zip(TEXT_ROWS, head):
+        res[row] = res[row] + " " * GAP + text
+    return res
