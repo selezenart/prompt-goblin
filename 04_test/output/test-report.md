@@ -1,32 +1,25 @@
-# Test report: T28a (build/round-18, greeting of a new terminal)
+# Test report: T29a (build/round-19, redraw on mood change, wake, whole-cell "z")
 
-Verdict: **PASS** (no bugs found; two wording notes below)
+Verdict: **PASS** (no bugs found)
 
-Method: real `.venv/bin/goblin`, real zsh (/bin/zsh), bash 3.2 (/bin/bash, the only bash installed), pexpect ptys, isolated
-HOME/ZDOTDIR/XDG_*/USELESS_FRIENDS_EVENTS under a scratch dir. Full suite not run (owner's run is going).
-New tests: `tests/test_t28_acceptance.py`, 4 passed in 1.7 s. Existing `test_greet.py` (26) was read, not re-run in full.
+Method: real `.venv/bin/goblin`; real zsh (/bin/zsh) and bash 3.2.57 (/bin/bash, the only bash on this machine; PATH bash is the same file); pexpect ptys; `greet = true`, `redraw = true`, `set -u` and `set -e` in the rc file during init; HOME, ZDOTDIR, XDG_*, USELESS_FRIENDS_EVENTS isolated in temp dirs. New tests: `tests/test_t29_acceptance.py` (13 tests, 13 passed, about 9.5 s alone). The full suite was not run (owner/other run in progress). Existing `tests/test_t29_redraw.py` was read, not edited.
 
-| Item | Result | Evidence |
-|---|---|---|
-| Greets once per new pty (zsh, bash 3.2) | pass | 1 greeting (counters line) at the first prompt in each |
-| Silent after `source rc` | pass | 0 greetings, both shells |
-| Silent after `exec zsh` / `exec bash` | pass | 0, both |
-| Nested shell (`zsh -i`, `bash -i`) | pass | 0, both |
-| `zsh -c` / `bash -i -c` | pass | 0 |
-| Output to a file or a pipe | pass | 0 bytes in file and in `\| wc -c`, both shells |
-| tmux | not checked | tmux is not installed |
-| Inherited `GOBLIN_GREETED_TTY` from another terminal | pass | bogus value greets once; empty value greets once (new test) |
-| greet off / key missing | pass | 0 greetings |
-| Narrow window (30 cols) | pass | two text-face lines, no pixel rows |
-| NO_COLOR=1 | pass | two text-face lines |
-| Latin-1 locale (en_US.ISO8859-1) | pass | text face, no traceback, no replacement characters (new test); C locale gives the pixel goblin, fine |
-| Python 3.9.6 (/usr/bin/python3, no pytest) | pass | `cli.main(['status','--brief'])` prints the 2 lines, rc 0; `cli.main(['init','zsh'])` prints `__GOBLIN_GREET=1` with greet = true; no errors |
-| Start-up cost, median of 11 spawns to first prompt (ptys, suite running in parallel, so noisy) | pass | zsh off 206 ms, on 240 ms; bash off 206 ms, on 245 ms; about +35 ms, matches the design |
-| Nothing written by the greeting | pass | greet on vs off: same file names in the isolated tree (config.toml differs only by its own text); `test_greet.py` also checks sizes and mtimes |
-| `init zsh`/`bash` with greet off vs base (HEAD~1) | pass, see note 1 | header gains only `__GOBLIN_GREET=`; the rest is the two new hook lines |
-| No leftover processes | pass | pgrep: only the owner's `status --animate` (pid 12757, untouched) and the owner's suite run |
+| # | Item | Test / evidence | Result |
+|---|---|---|---|
+| 1 | Realistic session in zsh and bash: `false`, `false`, `true` x3, `goblin pet`, `goblin feed`, `goblin sleep`, `git commit` in a temp repo, empty Enter, Ctrl-C | `test_realistic_session_each_picture_has_the_stored_mood[zsh/bash]`: pictures per step = sad, -, -, -, ok, love, - (feed: love to love, mood unchanged), sleepy, love, -, - = 6 pictures; never two for one prompt; each picture's mood equals `state.json` mood at that moment; greeting drew one `ok` | pass |
+| 2 | Two terminals: wake in one, what the other draws | `test_wake_in_a_new_terminal_makes_the_others_draw_ok_once`: A fails (sad); C opens with greet, wakes to ok; A's next command draws `ok` once and then nothing; B (showed ok) draws nothing | pass |
+| 3 | New terminal after stored `sad` greets `ok`, writes one `mood` event | `test_new_terminal_after_sad_writes_one_mood_event...`: one picture `ok`; new events = exactly `[mood {mood: ok}]` | pass |
+| 4 | `--wake` on ok/0 leaves `state.json` bytes and mtime unchanged | pty greeting in a new terminal with ok/0: bytes, mtime_ns, event count equal (plus subprocess version already in test_t29_redraw) | pass |
+| 5 | Redraw off: prompt output and stub log as before | Manual: stub log with redraw off is only `prompt --shell=X --no-cmd`, then `record ...`, `prompt --shell=X --exit=.. --w1=.. --w2= --idle-s=0 --tty=..`; no `--mood-line`, no `status`. Also test_t29_redraw `test_redraw_off_*`, `test_real_redraw_off_draws_nothing` | pass |
+| 6 | Narrow window (20 cols) and NO_COLOR fallbacks | `test_fallbacks_draw_one_text_picture_without_cells[zsh/bash narrow, zsh no_color]`: one text picture `mood ... sad`, no half block, none on the second `false`. NO_COLOR in bash not run (same code path, trimmed for time) | pass |
+| 7 | New "z": decode the sleepy sprite | `test_decoded_sleepy_z_has_only_whole_cells[256 colours, truecolor]`: parsed real `status --brief` output; no U+2584 and no reverse-video cell in cell rows 0-3, x13-15; coloured cells in rows 0-1 are exactly (0,13),(0,14),(1,14),(1,15) | pass |
+| 8 | `goblin status --animate` in sleepy | `test_animate_still_works_in_sleepy`: first frame shows, Ctrl-C, exit 0, cursor shown again, no traceback | pass |
+| 9 | Python 3.9.6 (/usr/bin/python3, PYTHONPATH=src, no bytecode, no installs) | `test_python39_prompt_mood_line_and_status_wake`: `cli.main(['prompt','--shell=zsh','--no-cmd','--mood-line'])` rc 0, empty stderr, third line `sad`; `cli.main(['status','--brief','--wake'])` rc 0, `mood      ok`, stored mood ok | pass |
+| 10 | Per-prompt cost, redraw on and mood unchanged vs off (median of 20 `true`, pty round trip, 3 rounds each) | zsh off 51/53/53 ms, on 51/53/52 ms; bash off 55/59/55 ms, on 54/54/54 ms. Differences are 0-1 ms | pass |
+| 11 | Children reaped, nothing left running | each test ends with `leftovers(tmp) == []` (pgrep on the temp dir) or `close(force=True)` in finally; none found | pass |
 
-## Notes
-1. Acceptance says the init output with greet off "differs only by the `__GOBLIN_GREET=` line". Strictly it also gains the hook's
-   comment line and one `if` statement (a no-op when off, identical in both hooks by design). Wording, not a bug.
-2. Greeting under `set -u` was not run in a real shell; the hook uses `${__GOBLIN_GREET-}` and `${GOBLIN_GREETED_TTY-}`, which is safe by reading.
+Noise: round-to-round spread of the median is 2-5 ms; single prompts reach 60-110 ms now and then (max column), so a difference under about 3 ms is not measurable here. The harness is slow (a prompt round trip is about 50 ms with `goblin prompt` and `goblin record`), so only the redraw-vs-off difference means anything.
+
+Not checked: T29b look by eye; the full suite; a bash newer than 3.2; NO_COLOR in bash; Python 3.9 running the whole pty suite (only the two calls asked for).
+
+Bugs: none.

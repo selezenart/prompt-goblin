@@ -78,8 +78,9 @@ __goblin_precmd() {
   __goblin_set "$(command goblin prompt --shell=zsh --exit=$ec "--w1=$__goblin_w1" \
       "--w2=$__goblin_w2" ${__goblin_rmrf:+--rmrf} --idle-s=$__goblin_idle "--tty=$TTY" ${__GOBLIN_REDRAW:+--mood-line} </dev/null 2>/dev/null)"
   if [[ -n ${__GOBLIN_REDRAW-} && -n ${__goblin_mood-} && $__goblin_mood != "${__goblin_shown-}" ]]; then
+    # nothing shown yet in this shell (redraw turned on, then the rc file sourced again): store, do not draw
+    if [[ -n ${__goblin_shown-} && -t 1 ]]; then command goblin status --brief </dev/null 2>/dev/null || :; fi
     __goblin_shown=$__goblin_mood
-    if [[ -t 1 ]]; then command goblin status --brief </dev/null 2>/dev/null || :; fi
   fi
   __goblin_ran= __goblin_asleep=; __goblin_last=$EPOCHSECONDS; __goblin_apply
   return $ec

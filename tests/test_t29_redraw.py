@@ -89,6 +89,17 @@ def test_redraw_off_has_no_flag_and_no_status_call(tmp_path, shell):
         assert c and not [x for x in c if "--mood-line" in x] and draws(s) == []
 
 
+@pytest.mark.parametrize("shell", SHELLS)
+def test_redraw_turned_on_in_an_open_shell_does_not_draw_an_unchanged_mood(tmp_path, shell):
+    # bash skips a re-load (__goblin_loaded), so the first-prompt seed never ran with redraw on
+    with stub_session(tmp_path, shell, redraw=False, extra={"STUB_MOOD": "sad"}) as s:
+        s.run("__GOBLIN_REDRAW=1")
+        s.run("true")
+        assert draws(s) == []                                                    # stored as shown, no picture
+        s.run("export STUB_MOOD=ok")
+        assert len(draws(s)) == 1                                                # a real change still draws
+
+
 def test_zsh_trapalrm_never_asks_for_the_mood_or_draws(tmp_path):
     with stub_session(tmp_path, "zsh", idle_s=1) as s:
         s.run("export STUB_MOOD=sad")

@@ -378,22 +378,21 @@ def _play_animation() -> None:
         _debug()
 
 
-def _load_for_wake():
-    """The state if its mood is not fresh (not ok/age 0), else None."""
+def _needs_wake() -> bool:
+    """Is the stored mood not fresh (not ok with age 0)?"""
     from . import state
 
     st = state.load_state()
-    return st if (st["mood"] != "ok" or st["mood_age"] != 0) else None
+    return st["mood"] != "ok" or st["mood_age"] != 0
 
 
 def cmd_status(animate: bool = False, brief: bool = False, wake: bool = False) -> None:
-    """Mood, counters, last 5 events as stored, and the file paths. Read-only; never raises.
-    `brief`: only the first two lines (with the goblin), for the greeting of a new terminal.
+    """Mood, counters, last 5 events as stored, and the file paths. Never raises. Read-only except
+    `wake`. `brief`: only the first two lines (with the goblin), for the greeting of a new terminal.
     `wake` (with `brief`): first make the stored mood fresh (ok, age 0) if it is not; counters stay."""
     if wake and brief:
         try:
-            st = _load_for_wake()
-            if st is not None:
+            if _needs_wake():
                 _force_and_save("ok", 0)
         except Exception:
             _debug()
