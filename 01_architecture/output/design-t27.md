@@ -85,6 +85,7 @@ Limit: a kill in the middle of a frame write can leave the cursor hidden or a co
 short unless the terminal has stopped reading (for example Ctrl-S). `reset` fixes it.
 An old frame can stay above the normal status if two Ctrl-C arrive in the same millisecond, if the terminal
 had read only part of a frame, or if Ctrl-C hits right after the first frame. The status itself is complete.
+With a half-read frame the erase can also go a few lines too far up, over the shell lines above the goblin.
 
 ## 5. When it does not play
 

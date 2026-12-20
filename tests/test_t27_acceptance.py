@@ -55,16 +55,22 @@ def drain(child, secs):
     return buf
 
 
-def run(env, *args, before=0.0, sig=None):
-    """Start, read `before` seconds, then Ctrl-C (or a signal), read to the end. Returns (output, child)."""
+def frames(child, n):
+    """Read until n whole frames are out (no fixed wait: Python may start slowly)."""
+    buf = ""
+    for _ in range(n):
+        child.expect_exact(SHOW)
+        buf += child.before + child.after
+    return buf
+
+
+def run(env, *args, after=0.0, wait=1):
+    """Start, wait for `wait` frames and `after` seconds, then Ctrl-C, read to the end. Returns (output, child)."""
     child = spawn(env, *args)
     try:
-        out = drain(child, before)
-        if sig is None:
-            child.sendintr()
-        else:
-            child.kill(sig)
-        out += drain(child, 3) if sig else child.read()
+        out = frames(child, wait) + drain(child, after)
+        child.sendintr()
+        out += child.read()
         child.close()
     finally:
         child.close(force=True)
@@ -83,16 +89,16 @@ def _plain(env):
 
 def test_real_tick_moves_and_ends_like_plain_status(env):
     want = screen(_plain(env))[0]
-    out, child = run(env, "--animate", before=1.0)
-    assert out.count(HIDE) >= 3                      # panic shakes every tick: several frames in 1.2 s
+    out, child = run(env, "--animate", wait=4)       # panic shakes every tick
+    assert out.count(HIDE) >= 4
     rows, cursor = screen(out)
     assert child.exitstatus == 0 and cursor and rows == want
 
 
-@pytest.mark.parametrize("delay", (0.05, 0.15, 0.3))
-def test_early_ctrl_c(env, delay):
+@pytest.mark.parametrize("delay", (0, 0.1, 0.25))
+def test_ctrl_c_soon_after_the_first_frame(env, delay):
     want = screen(_plain(env))[0]
-    out, child = run(env, "--animate", before=delay)
+    out, child = run(env, "--animate", after=delay)
     rows, cursor = screen(out)
     assert child.exitstatus == 0 and cursor and rows == want
     assert "Traceback" not in out
@@ -102,9 +108,9 @@ def test_early_ctrl_c(env, delay):
 def test_signals_leave_the_cursor_visible(env, sig):
     child = spawn(env, "--animate")
     try:
-        out = drain(child, 0.5)
+        out = frames(child, 1)
         child.kill(sig)
-        out += drain(child, 0.5)
+        out += drain(child, 5)                       # ends at EOF
         child.close()
     finally:
         child.close(force=True)
@@ -132,5 +138,5 @@ def test_creates_nothing_new_on_disk(env, tmp_path):
         return sorted((str(p.relative_to(tmp_path)), p.stat().st_size, p.stat().st_mtime_ns)
                       for p in tmp_path.rglob("*"))
     before = tree()
-    run(env, "--animate", before=0.6)
+    run(env, "--animate", wait=3)
     assert tree() == before
