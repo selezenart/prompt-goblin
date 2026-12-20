@@ -20,12 +20,12 @@ the two short lines; events and paths stay full width below.
 
 ```
                 
-   ▄▄▄▄▄▄▄▄▄▄   
-▄              ▄
-▀▀▀  ▀▀  ▀▀  ▀▀▀  mood      happy (age 1)
-     ▀    ▀       counters  commands=128 fails=9 commits=14 pets=3
-      ▀▀▀▀      
-   ▀▀▀▀▀▀▀▀▀▀   
+                
+                
+     ▄▄  ▄▄       mood      happy (age 1)
+     ▄    ▄       counters  commands=128 fails=9 commits=14 pets=3
+      ▄▄▄▄      
+                
                 
 last events (1):
   2026-12-20T10:02:00+01:00  command  {"name":"make","exit_code":0,"duration_ms":812}
@@ -75,7 +75,8 @@ def beside(mood: str, head: list, out, env) -> "Optional[list]"
   `tests/test_sprites.py` reads the rects out of that copy (a few regexes and `json.loads`; checked, no
   Node needed) and requires them to equal `FIXED`/`FACES`. It never looks at the sibling checkout.
 - **When a sprite changes:** edit the demo, copy the file here, and the test fails until `sprites.py`
-  matches. To compare the copies by hand: `cmp tests/data/sprites.js ../prompt-goblin-demo/sprites.js`.
+  matches. If the outline or chin changed, check `TERMINAL` too (section 4): it is drawn over the
+  shared rects. To compare the copies by hand: `cmp tests/data/sprites.js ../prompt-goblin-demo/sprites.js`.
 - **Limit:** if someone changes the demo and copies nothing, no test notices. `goblin-moods.js` has the
   same limit in the other direction. The result is only a slightly different goblin.
 
@@ -92,7 +93,7 @@ Checked in this order; the first miss gives the text face (the first row gives p
 | 24-bit | `COLORTERM` is `truecolor` or `24bit` |
 | 256 | else `TERM` contains `256color` |
 | neither | text face (16-colour terminals, Linux console) |
-| encoding | `▀▄` must encode in `sys.stdout.encoding` |
+| encoding | `▄` must encode in `sys.stdout.encoding` |
 | width | 18 + the longest of the two text lines ≤ `os.get_terminal_size(stdout).columns`; 0 or an error → text face |
 
 - **tmux:** no special case. By its documentation it converts 24-bit colours itself when the outer
@@ -114,10 +115,25 @@ Two pixels, top and bottom, make one cell:
 | top / bottom | cell |
 |---|---|
 | both empty | space, default colours |
-| only top | `▀` with foreground = top, default background |
+| only top | `▄` in reverse video (`ESC[0;7;…m`) with foreground = top: the cell fills with top, the lower half takes the terminal's background |
 | only bottom | `▄` with foreground = bottom, default background |
 | same colour | space with that background (no font involved, so no gaps) |
-| two colours | `▀` with foreground = top, background = bottom |
+| two colours | `▄` with foreground = bottom, background = top |
+
+`▀` is never used (changed 2026-12-20 after the owner's look in a real terminal): with line spacing above
+1.0 it starts below the top of its cell, and the background showed as dark lines over the ears, eyes, mouth
+and chin. A cell background has no such gap, so the top pixel is always the background.
+
+Second and third look, same day: in the owner's terminal `▄` ends 1 of 28 screen pixels above the bottom of
+its cell, so every half-block cell shows a thin line of its background there. The terminal sprite therefore
+differs from `sprites.js` (`TERMINAL` in `sprites.py`; approved by the owner), so that the outline and the
+chin need no half blocks:
+
+- head one pixel taller: y 2 is filled like y 3 (the bright strip is two pixels thick)
+- ear tips start and ears end one pixel lower: x 0 and 15 empty at y 5; x 0-2 and 13-15 filled at y 7
+- chin corners empty (x 3 and 12, y 12); chin shadow two pixels thick (x 4-11, y 13)
+
+Half blocks remain in the face (a 1-pixel line can show under a mouth) and in the "z" of sleepy.
 
 A colour change writes one `ESC[0;…m`; every row ends with `ESC[0m`. No other escape codes are used, and
 no background runs to the end of a line. One sprite is under 1 KB.
@@ -188,8 +204,8 @@ def _status_head(mood_name: str, head: list) -> list:
 
 ## 8. Risks
 
-- Not seen in a real terminal yet, only as decoded output and images. Line spacing above 1.0 or an odd
-  font can show thin gaps between rows. T26b is the owner's check by eye.
+- Seen in one real terminal only (the owner's, T26b). Another font or line spacing can still show thin
+  lines, mainly in the face.
 - Not tested: tmux (not installed here) and GNU screen.
 - Making the window narrower afterwards wraps the printed goblin, like any other text.
 - Screen readers may read the block characters aloud; `NO_COLOR=1` or `color = false` gives the text face.

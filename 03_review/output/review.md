@@ -1,33 +1,48 @@
-# Review: Round 15, T26a (pixel goblin in `goblin status`)
+# Review: Round 16, T26b findings (pixel goblin without thin lines)
 
-Scope: commits 8a72638 and 417a7b2 on `build/round-15`. Reference: `design-t26.md`, T26a in `tasks.md`.
+Scope: `git diff origin/main...HEAD` on `build/round-16`, 3 commits up to 467d87f. Reference: `design-t26.md` section 4.
 
-**Verdict: APPROVED (0 blocker, 0 should-fix, 0 nit open).**
+**Verdict: APPROVED (0 blocker, 0 should-fix, 3 nit).**
 
-## Findings, all closed by 417a7b2 (`src/` did not change)
+## Findings
 
-1. **should-fix, closed** `tests/test_status_pixels.py`, `tests/test_sprites.py`: the `UnicodeEncodeError` fix and the encoding check had no test that runs on Linux CI. Two tests with `PYTHONIOENCODING=latin-1` (terminal and pipe) now cover them without an installed locale. The unit test uses a patched terminal size and has a UTF-8 case that must draw.
-2. **nit, closed** `tests/test_sprites.py`: wrong colours went unnoticed. `tests/test_t26_acceptance.py` now decodes the output to pixels and compares them with `tests/data/sprites.js`, for all seven sprites at both colour levels. It parses that file itself and has its own copy of the 256-colour table, so a mistake in `sprites.py` cannot hide in the test.
-3. **nit, closed** `README.md:107`: now says "a locale without block characters", which matches the code.
+1. **nit** `01_architecture/output/design-t26.md:206`: section 8 still says "Not seen in a real terminal yet", but section 4 now describes three looks by the owner. Suggestion: say it was seen in macOS Terminal, and which terminals are still untested.
+2. **nit** `01_architecture/output/design-t26.md:74-79`: section 2 says the test keeps `sprites.py` equal to `sprites.js` and does not mention `TERMINAL`. Someone who changes the demo sprite would not learn there that `TERMINAL` is drawn on top and may need a change too. Suggestion: one sentence pointing to section 4.
+3. **nit** `src/prompt_goblin/sprites.py:41`: "the ears start and end one pixel lower" holds only for the outer column at the start: x 0 and 15 now start at y 6, while x 1-2 and 13-14 still start at y 4. The design doc has the exact coordinates. Suggestion: "the ears' outer column starts, and the whole ear ends, one pixel lower".
 
-Proof for 1 and 2: each fault was put into a scratch copy, with the real Latin-1 locale test switched off as on a system without that locale. The unchanged copy passes.
+## Checked
+
+| Check | How | Result |
+|---|---|---|
+| `rows()` / `_grid` | all 7 sprites at levels 24 and 256, decoded to 16x16 and compared with `sprites.js` plus the listed changes | equal |
+| Face unchanged | pixels x 3-12, y 4-11 of each sprite compared with `sprites.js` | no difference |
+| `sprites.js` copy | `cmp` with the demo; not in the diff | same |
+| Half blocks left | printed cells of every sprite | `▀` never; `▄` only in the face and the sleepy "z" (and the snort puffs, which status never shows) |
+| Reverse video | code read and decoded; only for cells with just a top pixel, and each sequence starts with `0`, so it cannot leak into the next cell or the text | correct |
+| Size | longest sprite 817 characters (panic, 24-bit) | under 1 KB as documented |
+| Piped and text-face output | `cli.py` is not in the diff; a pipe returns before `sprites` is imported; `test_status_pixels.py` | unaffected |
+| Prompt hot path | importing `cli` does not load `sprites`; the only import is inside `_status_head`; `test_hotpath.py` still forbids it (read, not run here) | correct |
+| Python 3.9 | `rows` for all sprites on 3.9.6 | works |
+| Mock-up, section 4 table, README, AGENTS.md | mock-up compared with the real happy sprite | match, apart from the nits |
+| Privacy | diff searched for local paths and emails; commit authors and messages read | clean |
+
+Tests run: `test_sprites.py`, `test_t26_acceptance.py`, `test_status_pixels.py`: 109 passed. The full suite was not part of this review.
+
+## Would the tests catch a regression?
+
+Each fault was put into a scratch copy. Only the 69 tests that import the module directly ran there, without the CLI tests.
 
 | Fault | Tests that fail |
 |---|---|
-| retry removed | 2 |
-| encoding check removed | 2 |
-| foreground and background swapped | 14 |
-| wrong 256-colour index for the head | 7 |
+| reverse video removed | 2 |
+| `TERMINAL` not applied | 8 |
+| chin shadow line removed | 8 |
+| upper half block back for two-colour cells | 19 |
+| top and bottom colours swapped | 3 |
+| chin corner one pixel off | 8 |
+| ear one pixel too wide | 8 |
+| wrong 256-colour index for the head | 1 |
 
-## Checked, no finding
+Drawing `TERMINAL` before the face instead of after it fails nothing. That is correct: the two do not overlap, so the pixels are the same.
 
-- **Drawing:** all 7 sprites, decoded at both colour levels, equal the rects. The largest is 983 bytes. `tests/data/sprites.js` equals the demo's file (`cmp`).
-- **Conditions:** order and rules match design section 3.
-- **Terminal safety:** only fixed SGR codes are added, and every row resets before the text. Event text still goes through `_clean`.
-- **Failure behaviour:** any error in the sprite, face or config code returns the plain lines. A pipe returns before the new imports.
-- **Retry:** `TextIOWrapper.write` encodes the whole text before it buffers anything, so there is no partial or doubled output, and `\r\n` translation happens once. The retry raised no error for any text codec Python ships.
-- **`load_config`:** opens the file for reading only and does not touch the cache.
-- **Hot path:** no new top-level import in `cli.py`; `prompt_goblin.sprites` is in `FORBIDDEN`, and `test_hotpath.py` passes.
-- **Python 3.9:** status ran on 3.9 in a pty (sprite and text face) and in a pipe.
-
-Run here: `test_sprites.py`, `test_status_pixels.py`, `test_t26_acceptance.py`, `test_hotpath.py`: 106 passed on 3.14, macOS. Not run: the full suite, the new tests on 3.9 or Linux (CI does both), tmux, GNU screen, real terminals (T26b).
+Not checked: how it looks in a real terminal. That is the owner's last look (T26b).

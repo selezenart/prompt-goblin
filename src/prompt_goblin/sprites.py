@@ -1,7 +1,11 @@
 """The 16x16 goblin as terminal cells, for `goblin status` only (never on the prompt path).
 
 The rects are the same as the demo's sprites.js (tests/data/sprites.js is a copy; a test compares them).
-Two pixels, top and bottom, make one cell: a half block, or a space with a background.
+Two pixels, top and bottom, make one cell: a lower half block, or a space with a background.
+The upper half block is never used: with line spacing above 1.0 (macOS Terminal) it starts below the top
+of the cell and the background shows as a dark line. Cell backgrounds have no such gap.
+The lower half block can also end a hair above the bottom of its cell, and the cell background shows there
+as a thin line. TERMINAL changes the outline and the chin so that they need no half blocks.
 """
 from __future__ import annotations
 
@@ -32,6 +36,17 @@ FACES = {
     "snort": ((6, 7, 1, 1, INK), (9, 5, 3, 3, WHITE), (10, 6, 1, 1, INK), (7, 10, 2, 1, INK),
               (13, 9, 1, 1, MUTE), (14, 8, 1, 1, MUTE)),
 }
+
+# The only differences from sprites.js, as (x, y, w, h, colour or None for empty), drawn last: the head
+# is one pixel taller (a thicker bright strip), the ear tips start and the ears end one pixel
+# lower, the chin loses its two corners, and its shadow is two pixels thick.
+TERMINAL = (
+    (3, 2, 10, 1, "#a6e25b"), (4, 2, 8, 1, "#c6f04a"),
+    (0, 5, 1, 1, None), (15, 5, 1, 1, None),
+    (0, 7, 3, 1, "#8fd14f"), (13, 7, 3, 1, "#8fd14f"),
+    (3, 12, 1, 1, None), (12, 12, 1, 1, None),
+    (4, 13, 8, 1, "#6aa33a"),
+)
 
 XTERM = {
     "#8fd14f": 113, "#a6e25b": 149, "#6aa33a": 71, "#c6f04a": 191, "#5b3f7a": 54,
@@ -64,7 +79,7 @@ def color_level(env) -> int:
 def _grid(mood: str):
     face = FACES.get(mood, FACES["ok"])
     grid = [[None] * SIZE for _ in range(SIZE)]
-    for x, y, w, h, c in FIXED + face:
+    for x, y, w, h, c in FIXED + face + TERMINAL:
         for j in range(y, y + h):
             for i in range(x, x + w):
                 grid[j][i] = c
@@ -92,20 +107,25 @@ def rows(mood: str, level: int) -> list:
             elif t is None:
                 ch, fg, bg = "\u2584", b, None
             elif b is None:
-                ch, fg, bg = "\u2580", t, None
+                ch, fg, bg = "\u2584", None, t   # drawn in reverse video: see below
             elif t == b:
                 ch, fg, bg = " ", None, t
             else:
-                ch, fg, bg = "\u2580", t, b
-            if (fg, bg) != cur:
+                ch, fg, bg = "\u2584", b, t
+            style = (ch == "\u2584" and fg is None, fg, bg)
+            if style != cur:
                 if fg is None and bg is None:
                     parts.append(RESET)
+                elif style[0]:
+                    # only the top pixel: the swap fills the cell with its colour, and the lower half
+                    # block takes the terminal's own background colour
+                    parts.append(ESC + "[0;7;" + _sgr(bg, level, 38) + "m")
                 else:
                     p = [] if fg is None else [_sgr(fg, level, 38)]
                     if bg is not None:
                         p.append(_sgr(bg, level, 48))
                     parts.append(ESC + "[0;" + ";".join(p) + "m")
-                cur = (fg, bg)
+                cur = style
             parts.append(ch)
         parts.append(RESET)
         out.append("".join(parts))
@@ -118,7 +138,7 @@ def beside(mood: str, head: list, out, env):
     if not level:
         return None
     try:
-        ("\u2580\u2584").encode(getattr(out, "encoding", None) or "ascii")
+        "\u2584".encode(getattr(out, "encoding", None) or "ascii")
         cols = os.get_terminal_size(out.fileno()).columns
     except (UnicodeError, LookupError, OSError, ValueError, AttributeError):
         return None
