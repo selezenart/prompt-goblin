@@ -116,6 +116,8 @@ def run(mood_at, hook=None, head=HEAD):
 
     def sleep(t):
         ticks.append(t)
+        if len(ticks) > 100:
+            pytest.fail("play did not stop")      # a BaseException: play does not catch it
         if hook:
             hook(len(ticks))
 
@@ -140,7 +142,7 @@ def test_ctrl_c_erases_the_block(term):
 def test_unchanged_block_is_not_written_again(term):
     out, _ = run(lambda i: "ok", stop_at(10))
     assert out.text.count(animate.HIDE) == 1
-    assert out.text.count(animate.SHOW) == 1
+    assert out.text.count(animate.SHOW) == 2              # the frame, and once more in the erase
 
 
 def test_every_frame_hides_and_shows_the_cursor_inside_one_write(term):
@@ -221,3 +223,25 @@ def test_resume_draws_a_new_block_below(term):
     assert out.text.count(animate.HIDE) == 2
     assert animate.UP not in out.parts[1]                  # the second block has no cursor-up
     assert signal.getsignal(signal.SIGCONT) == before      # the handler is put back
+
+
+def test_stopping_after_a_resume_does_not_erase_the_shells_lines(term):
+    import signal
+
+    def hook(i):
+        if i == 2:
+            signal.raise_signal(signal.SIGCONT)
+            raise KeyboardInterrupt
+    out, _ = run(lambda i: "ok", hook)
+    assert animate.UP not in out.text and "\x1b[J" not in out.text
+    assert out.text.endswith(animate.SHOW + sprites.RESET)
+
+
+def test_debug_traceback_comes_after_the_erase(term, monkeypatch):
+    out = FakeOut()
+    monkeypatch.setattr("sys.stderr", out)
+
+    def sleep(t):
+        raise RuntimeError("boom")
+    animate.play(lambda: ("ok", HEAD), out, dict(ENV, GOBLIN_DEBUG="1"), sleep=sleep)
+    assert "RuntimeError: boom" in out.text.split("\x1b[J")[-1]

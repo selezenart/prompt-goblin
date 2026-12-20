@@ -348,8 +348,16 @@ def _play_animation() -> None:
     try:
         if not sys.stdout.isatty():
             return
+        import signal
+
         from . import animate, config, state
 
+        def stop(*_args):
+            # only the first Ctrl-C counts: a second one must not cut off the erase or the status after it
+            signal.signal(signal.SIGINT, signal.SIG_IGN)
+            raise KeyboardInterrupt
+
+        signal.signal(signal.SIGINT, stop)
         if not config.load_config().get("color", True):
             return
 
@@ -358,6 +366,8 @@ def _play_animation() -> None:
             return st["mood"], _status_lines(st)
 
         animate.play(load, sys.stdout, os.environ)
+    except KeyboardInterrupt:
+        pass
     except Exception:
         _debug()
 

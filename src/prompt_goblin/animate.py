@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import signal
+import sys
 import time
 
 from . import sprites
@@ -58,7 +59,7 @@ def _playable(head: list, out, env):
 
 def play(load, out, env, sleep=time.sleep) -> None:
     """Draw until Ctrl-C (or until it cannot play), then erase the block. `load()` -> (mood, head)."""
-    last, mood, tick, resumed = None, None, 0, []
+    last, mood, tick, resumed, error = None, None, 0, [], ""
     try:
         old = signal.signal(signal.SIGCONT, lambda *a: resumed.append(1))
     except (ValueError, OSError):
@@ -88,13 +89,17 @@ def play(load, out, env, sleep=time.sleep) -> None:
         if env.get("GOBLIN_DEBUG") == "1":
             import traceback
 
-            traceback.print_exc()
+            error = traceback.format_exc()      # printed after the erase, or it would be erased too
     finally:
         if old is not None:
             signal.signal(signal.SIGCONT, old)
     if last:
         try:
-            out.write(sprites.RESET + UP + sprites.ESC + "[J")
+            # SHOW again: on Ctrl-C the tty drops unread output, perhaps the end of a frame. After Ctrl-Z
+            # the lines above the cursor are the shell's, so nothing is erased until a new block is drawn.
+            out.write(SHOW + sprites.RESET + ("" if resumed else UP + sprites.ESC + "[J"))
             out.flush()
         except Exception:
             pass
+    if error:
+        sys.stderr.write(error)

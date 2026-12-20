@@ -68,19 +68,23 @@ Each tick: read the state, check that the sprite still fits, build the block, wr
 ## 4. Cursor and signals
 
 **The cursor is hidden only inside a frame:** the write starts with "hide" and ends with "show". Between frames
-it is always visible, so there is nothing to restore and no clean-up that a signal could skip.
+it is always visible, so there is no clean-up that a signal could skip. The final erase sends "show" once
+more, because the tty drops unread output on Ctrl-C and that can be the end of a frame (slow terminal).
 
 | Event | Result |
 |---|---|
 | Ctrl-C | erase, normal status, exit code 0 (checked). It is the normal way to stop, and `goblin` always exits 0 |
+| a second Ctrl-C | ignored until the process ends, so it cannot cut off the status |
 | SIGTERM, SIGHUP, SIGKILL | dies by the signal, no handler; cursor visible, last frame stays (checked) |
-| exception in the loop | `_debug()`, erase, normal status |
+| exception in the loop | erase, traceback if `GOBLIN_DEBUG=1`, normal status |
 | terminal closed | the process ends (checked) |
-| Ctrl-Z, `fg` | stops normally with a visible cursor. A SIGCONT handler only sets a flag: the next frame is a new block below, not over the shell's lines (checked) |
+| Ctrl-Z, `fg` | stops normally with a visible cursor. A SIGCONT handler only sets a flag: the next frame is a new block below, and nothing is erased before it is drawn, so the shell's lines stay (checked) |
 | `bg`, or started with `&` | not in the foreground (`tcgetpgrp`) → stops playing, prints the normal status once (checked) |
 
 Limit: a kill in the middle of a frame write can leave the cursor hidden or a colour on. This window is very
 short unless the terminal has stopped reading (for example Ctrl-S). `reset` fixes it.
+An old frame can stay above the normal status if two Ctrl-C arrive in the same millisecond, if the terminal
+had read only part of a frame, or if Ctrl-C hits right after the first frame. The status itself is complete.
 
 ## 5. When it does not play
 

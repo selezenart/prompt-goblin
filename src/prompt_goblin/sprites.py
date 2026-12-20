@@ -149,17 +149,12 @@ def fit(head: list, out, env):
     return level
 
 
-def put_beside(res: list, head: list) -> list:
-    """`head` (two lines) added after the sprite rows 4-5 (TEXT_ROWS)."""
-    res = list(res)
-    for row, text in zip(TEXT_ROWS, head):
-        res[row] = res[row] + " " * GAP + text
-    return res
-
-
 def beside(mood: str, head: list, out, env):
     """The 8 sprite rows with `head` (two lines) at rows 4-5, or None: no colour, not encodable, too narrow."""
     level = fit(head, out, env)
     if level is None:
         return None
-    return put_beside(rows(mood, level), head)
+    res = rows(mood, level)
+    for row, text in zip(TEXT_ROWS, head):
+        res[row] = res[row] + " " * GAP + text
+    return res

@@ -214,6 +214,41 @@ def test_signal_leaves_the_cursor_visible(env, sig):
     assert screen(out)[1] is True and HIDE in out
 
 
+def test_ctrl_c_in_a_half_read_frame_shows_the_cursor(env):
+    # a slow terminal: it has read the start of the frame ("hide"), and the tty drops the rest on Ctrl-C
+    child = pexpect.spawn(sys.executable, [env["_driver"], "0.01", "--animate"], env=clean(env), cwd=env["_cwd"],
+                          encoding="utf-8", codec_errors="replace", dimensions=(40, 100), timeout=30)
+    try:
+        out = child.read_nonblocking(100, timeout=30)
+        child.sendintr()
+        out += finish(child)
+    finally:
+        child.close(force=True)
+    assert HIDE in out and out.rfind(SHOW) > out.rfind(HIDE)
+    assert child.exitstatus == 0
+
+
+def test_a_second_ctrl_c_does_not_cut_off_the_status(env):
+    # both signals at fixed places: one while playing, one while the status after it is being made
+    Path(env["_driver"]).write_text(DRIVER.replace("sys.exit(", """\
+import os, signal
+lines = cli._status_lines
+def again(st):
+    os.kill(os.getpid(), signal.SIGINT)
+    return lines(st)
+def play(*args):
+    cli._status_lines = again
+    os.kill(os.getpid(), signal.SIGINT)
+animate.play = play
+sys.exit("""))
+    child = spawn(env, 0.01, "--animate")
+    try:
+        out = finish(child)
+    finally:
+        child.close(force=True)
+    assert child.exitstatus == 0 and "mood      ok" in out and "state     " in out
+
+
 # --- job control through a real shell -------------------------------------------------------
 
 SHELLS = [("/bin/zsh", ["-f", "-i"]), ("/bin/bash", ["--norc", "-i"])]
@@ -273,3 +308,22 @@ def test_bg_and_ampersand_end_by_themselves(env, path, args):
         sh.read()
     finally:
         sh.close(force=True)
+
+
+@pytest.mark.parametrize("path,args", SHELLS)
+def test_bg_keeps_what_the_shell_printed_since_ctrl_z(env, path, args):
+    sh = shell(env, path, args)
+    try:
+        sh.expect("PP> ")
+        sh.sendline(cmd(env, 0.05))
+        out = ""
+        for wait, send in ((SHOW_RE, "\x1a"), ("PP> ", "echo KEEP=$((1+1))\n"), ("KEEP=2", ""), ("PP> ", "bg\n"),
+                           ("state     ", "")):
+            sh.expect(wait)
+            out += sh.before + sh.after
+            sh.send(send)
+        sh.sendline("wait; exit")
+        sh.read()
+    finally:
+        sh.close(force=True)
+    assert any("KEEP=2" in row for row in screen(out, width=1000, height=200)[0])
