@@ -9,7 +9,7 @@ from pathlib import Path
 SRC = str(Path(__file__).resolve().parent.parent / "src")
 FORBIDDEN = ("argparse", "subprocess", "tomllib", "typing", "dataclasses", "inspect", "tempfile",
              "shutil", "datetime", "fcntl", "prompt_goblin.config", "prompt_goblin.gitinfo",
-             "prompt_goblin.events", "prompt_goblin.sprites")
+             "prompt_goblin.events", "prompt_goblin.sprites", "prompt_goblin.animate")
 
 CODE = """
 import json, sys

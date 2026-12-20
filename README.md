@@ -100,11 +100,14 @@ In zsh the goblin falls asleep while you watch (if you have no `TMOUT` or `TRAPA
 | `goblin pet`, `goblin feed` | love mood and a cute line |
 | `goblin sleep` | forces sleepy |
 | `goblin status` | the pixel goblin, mood, last events, file paths |
+| `goblin status --animate` | the goblin with small moves (blink, hop, shake) until Ctrl-C, then the normal status |
 | `goblin doctor` | checks the hook, file permissions, timing and versions |
 
 `goblin prompt` and `goblin record` are called by the hook; you do not run them yourself.
 
 In a colour terminal that is at least about 66 columns wide, `goblin status` draws the goblin for the current mood beside the first two lines. With `color = false`, `NO_COLOR`, a terminal without 256 colours, a narrow window or a locale without block characters, it prints the text face instead; piped or redirected output is plain text without a face.
+
+`goblin status --animate` plays the goblin with small moves beside the same two lines until Ctrl-C, follows a mood change while it plays, and then prints the normal `goblin status`. Where `goblin status` shows no pixel goblin, or the window is under 9 rows high, or the command is not in the foreground, it prints the normal status once and ends. The motion is small and opt-in; with `NO_COLOR` or plain `goblin status` nothing moves, and a screen reader may re-read the redrawn lines.
 
 ## Configuration
 

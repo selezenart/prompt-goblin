@@ -76,8 +76,8 @@ def color_level(env) -> int:
     return 0
 
 
-def _grid(mood: str):
-    face = FACES.get(mood, FACES["ok"])
+def _grid(mood: str, face=None):
+    face = face if face is not None else FACES.get(mood, FACES["ok"])
     grid = [[None] * SIZE for _ in range(SIZE)]
     for x, y, w, h, c in FIXED + face + TERMINAL:
         for j in range(y, y + h):
@@ -93,9 +93,10 @@ def _sgr(color, level: int, kind: int) -> str:
     return "%d;2;%d;%d;%d" % (kind, int(color[1:3], 16), int(color[3:5], 16), int(color[5:7], 16))
 
 
-def rows(mood: str, level: int) -> list:
-    """8 strings of 16 cells; each ends with a reset. Unknown mood draws the ok face."""
-    grid = _grid(mood)
+def rows(mood: str, level: int, face=None) -> list:
+    """8 strings of 16 cells; each ends with a reset. Unknown mood draws the ok face.
+    `face` replaces the mood's own face rects (animation frames)."""
+    grid = _grid(mood, face)
     out = []
     for r in range(SIZE // 2):
         top, bot = grid[2 * r], grid[2 * r + 1]
@@ -132,8 +133,9 @@ def rows(mood: str, level: int) -> list:
     return out
 
 
-def beside(mood: str, head: list, out, env):
-    """The 8 sprite rows with `head` (two lines) at rows 4-5, or None: no colour, not encodable, too narrow."""
+def fit(head: list, out, env):
+    """The colour level if the sprite can be drawn beside `head` on `out`, else None:
+    no colour, not encodable, too narrow."""
     level = color_level(env)
     if not level:
         return None
@@ -144,7 +146,20 @@ def beside(mood: str, head: list, out, env):
         return None
     if SIZE + GAP + max([len(s) for s in head] or [0]) > cols:
         return None
-    res = rows(mood, level)
+    return level
+
+
+def put_beside(res: list, head: list) -> list:
+    """`head` (two lines) added after the sprite rows 4-5 (TEXT_ROWS)."""
+    res = list(res)
     for row, text in zip(TEXT_ROWS, head):
         res[row] = res[row] + " " * GAP + text
     return res
+
+
+def beside(mood: str, head: list, out, env):
+    """The 8 sprite rows with `head` (two lines) at rows 4-5, or None: no colour, not encodable, too narrow."""
+    level = fit(head, out, env)
+    if level is None:
+        return None
+    return put_beside(rows(mood, level), head)
