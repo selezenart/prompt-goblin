@@ -318,7 +318,7 @@ Design: `design-t27.md`. Owner choice 2026-12-20: a new option, blinking and sma
 - Depends on: T27a.
 - Acceptance: each mood has pass/fail; a fail becomes a finding for 02.
 
-### T28 Goblin greets a new terminal (design: `design-t28.md`, waits for owner approval)
+### T28 Goblin greets a new terminal (design: `design-t28.md`, approved 2026-12-20)
 Owner wish 2026-12-20: the still pixel goblin with the `mood` and `counters` lines once above the first prompt of a new terminal; not above later prompts, no animation. Built on round 17 (branch `build/round-18`).
 
 ### T28a Build `--brief`, `greet` and the init-time greeting (S)
