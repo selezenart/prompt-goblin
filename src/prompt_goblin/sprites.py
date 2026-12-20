@@ -1,7 +1,9 @@
 """The 16x16 goblin as terminal cells, for `goblin status` only (never on the prompt path).
 
 The rects are the same as the demo's sprites.js (tests/data/sprites.js is a copy; a test compares them).
-Two pixels, top and bottom, make one cell: a half block, or a space with a background.
+Two pixels, top and bottom, make one cell: a lower half block, or a space with a background.
+The upper half block is never used: with line spacing above 1.0 (macOS Terminal) it starts below the top
+of the cell and the background shows as a dark line. Cell backgrounds have no such gap.
 """
 from __future__ import annotations
 
@@ -92,20 +94,25 @@ def rows(mood: str, level: int) -> list:
             elif t is None:
                 ch, fg, bg = "\u2584", b, None
             elif b is None:
-                ch, fg, bg = "\u2580", t, None
+                ch, fg, bg = "\u2584", None, t   # drawn in reverse video: see below
             elif t == b:
                 ch, fg, bg = " ", None, t
             else:
-                ch, fg, bg = "\u2580", t, b
-            if (fg, bg) != cur:
+                ch, fg, bg = "\u2584", b, t
+            style = (ch == "\u2584" and fg is None, fg, bg)
+            if style != cur:
                 if fg is None and bg is None:
                     parts.append(RESET)
+                elif style[0]:
+                    # only the top pixel: the swap fills the cell with its colour, and the lower half
+                    # block takes the terminal's own background colour
+                    parts.append(ESC + "[0;7;" + _sgr(bg, level, 38) + "m")
                 else:
                     p = [] if fg is None else [_sgr(fg, level, 38)]
                     if bg is not None:
                         p.append(_sgr(bg, level, 48))
                     parts.append(ESC + "[0;" + ";".join(p) + "m")
-                cur = (fg, bg)
+                cur = style
             parts.append(ch)
         parts.append(RESET)
         out.append("".join(parts))
@@ -118,7 +125,7 @@ def beside(mood: str, head: list, out, env):
     if not level:
         return None
     try:
-        ("\u2580\u2584").encode(getattr(out, "encoding", None) or "ascii")
+        "\u2584".encode(getattr(out, "encoding", None) or "ascii")
         cols = os.get_terminal_size(out.fileno()).columns
     except (UnicodeError, LookupError, OSError, ValueError, AttributeError):
         return None

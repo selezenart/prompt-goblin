@@ -49,6 +49,7 @@ def _decode(lines, level):
     back = {v: k for k, v in INDEX.items()}
     for r, line in enumerate(lines):
         fg = bg = None
+        rev = False
         col = i = 0
         while i < len(line) and col < 16:
             m = SGR.match(line, i)
@@ -58,6 +59,11 @@ def _decode(lines, level):
                 while k < len(p):
                     if p[k] == 0:
                         fg = bg = None
+                        rev = False
+                        k += 1
+                        continue
+                    if p[k] == 7:
+                        rev = True
                         k += 1
                         continue
                     kind = p[k]
@@ -76,12 +82,11 @@ def _decode(lines, level):
                 continue
             ch = line[i]
             i += 1
+            ink, paper = (bg, fg) if rev else (fg, bg)
             if ch == " ":
-                top = bot = bg
-            elif ch == "\u2580":
-                top, bot = fg, bg
+                top = bot = paper
             elif ch == "\u2584":
-                top, bot = bg, fg
+                top, bot = paper, ink
             else:
                 raise AssertionError("unexpected character %r" % ch)
             grid[2 * r][col], grid[2 * r + 1][col] = top, bot

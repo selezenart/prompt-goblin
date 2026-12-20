@@ -45,13 +45,13 @@ def test_each_sprite_is_8_rows_of_16_cells_and_ends_reset(mood, level):
     for row in out:
         assert row.endswith("\x1b[0m")
         assert len(CSI.sub("", row)) == 16
-        assert set(CSI.sub("", row)) <= {" ", "\u2580", "\u2584"}
+        assert set(CSI.sub("", row)) <= {" ", "\u2584"}   # no upper half block: gaps in macOS Terminal
         assert "\x1b" not in CSI.sub("", row)
         for seq in re.findall(r"\x1b\[([0-9;]*)m", row):
             if level == 256:
-                assert re.fullmatch(r"0|0;(38;5;\d+|48;5;\d+|38;5;\d+;48;5;\d+)", seq), seq
+                assert re.fullmatch(r"0|0;(7;38;5;\d+|38;5;\d+|48;5;\d+|38;5;\d+;48;5;\d+)", seq), seq
             else:
-                assert re.fullmatch(r"0|0;(38;2(;\d+){3}|48;2(;\d+){3}|38;2(;\d+){3};48;2(;\d+){3})", seq), seq
+                assert re.fullmatch(r"0|0;(7;38;2(;\d+){3}|38;2(;\d+){3}|48;2(;\d+){3}|38;2(;\d+){3};48;2(;\d+){3})", seq), seq
 
 
 def test_unknown_mood_draws_ok():
