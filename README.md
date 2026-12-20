@@ -99,10 +99,12 @@ In zsh the goblin falls asleep while you watch (if you have no `TMOUT` or `TRAPA
 | `goblin init zsh` / `goblin init bash` | prints the hook script |
 | `goblin pet`, `goblin feed` | love mood and a cute line |
 | `goblin sleep` | forces sleepy |
-| `goblin status` | mood, last events, file paths |
+| `goblin status` | the pixel goblin, mood, last events, file paths |
 | `goblin doctor` | checks the hook, file permissions, timing and versions |
 
 `goblin prompt` and `goblin record` are called by the hook; you do not run them yourself.
+
+In a colour terminal that is at least about 66 columns wide, `goblin status` draws the goblin for the current mood beside the first two lines. With `color = false`, `NO_COLOR`, a terminal without 256 colours, a narrow window or a locale without block characters, it prints the text face instead; piped or redirected output is plain text without a face.
 
 ## Configuration
 

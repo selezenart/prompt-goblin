@@ -288,10 +288,20 @@ to commit-garden.
 - Depends on: T24f.
 - Acceptance: `python3 -I _tools/links.py` passes with no broken links; demo-check.md records pass/fail for look, keyboard, mobile and reduced motion.
 
-### T26 Pixel goblin in the real terminal (M, later, design first)
-- Owner decision D2 (2026-12-11): after T22/T24, the real terminal also gets a small pixel goblin, e.g. in `goblin status`, drawn with half-block characters (`▀▄█`) and 24-bit/256 colours from the T24 sprites (`00_brief/design-goblin.md`).
-- Never in the prompt segment or on the 50 ms hot path; falls back to the text face when the terminal has no colour or is too narrow.
-- Depends on: T24 sprites done. Design by the architect when it starts.
+### T26 Pixel goblin in the real terminal: `goblin status` (design approved 2026-12-20)
+Design: `design-t26.md`. Owner decision D2 (2026-12-11): the real terminal also gets a small pixel goblin, from the T24 sprites. Never in the prompt segment or on the `goblin prompt` hot path. Owner decisions 2026-12-20: Q1 goblin beside the text; Q2 no animation for now, decide again after T26b.
+
+### T26a Sprite in `goblin status` (M)
+- Goal: new `src/prompt_goblin/sprites.py` (rects, 256-colour table, `color_level`, `rows`, `beside`; design-t26 §2-§4); `cmd_status` shows sprite, text face or plain text (§1, §3, §5), and no longer prints nothing when an event does not fit the locale (§5); README (§6). `sprites` is imported only inside `cmd_status`, on a terminal.
+- Owns: new `src/prompt_goblin/sprites.py`, `src/prompt_goblin/cli.py` (status only), new `tests/data/sprites.js` (unchanged copy from the demo repo), new `tests/test_sprites.py`, new `tests/test_status_pixels.py`, `tests/test_hotpath.py` (one `FORBIDDEN` entry), `README.md`.
+- Depends on: owner approval of design-t26; T22f, T24c (both merged). parallel: yes (only task in its round)
+- Acceptance: `python3 -m pytest tests/test_sprites.py tests/test_status_pixels.py tests/test_status_doctor.py tests/test_r8_e2e.py tests/test_hotpath.py -q`, then the full suite, on Python 3.9 too (CI); `cmp tests/data/sprites.js ../prompt-goblin-demo/sprites.js` is silent; `goblin status | cat` is byte for byte the same as before the change; the existing status tests are not edited.
+
+### T26b Look at it in real terminals (S, needs-owner: yes)
+- Goal: `goblin status` by eye in Terminal.app and iTerm2, each with a light and a dark theme; once in tmux or over ssh; once on a 42 machine if one is at hand. Moods: `goblin pet`, `goblin sleep`, `false` (sad), `rm -rf ./no-such-folder` (panic). Look for gaps between rows, odd colours, and the right mood. Then answer Q2 (animation).
+- Owns: `04_test/output/manual-pixels.md`.
+- Depends on: T26a.
+- Acceptance: each terminal has pass/fail and its `TERM`/`COLORTERM`; a fail becomes a finding for 02.
 
 ---
 
@@ -312,6 +322,8 @@ to commit-garden.
 | 12 | T22f; T24c, T24d (demo repo); commit-garden: T22b | v1.1 hooks green |
 | 13 | T24e; owner: T22g | 03 review + 04 test of rounds 11-13 |
 | 14 | T24f; owner: T24g | v1.1 accepted |
+| 15 | T26a (after the owner approves `design-t26.md`) | 03 review + 04 test |
+| 16 | owner: T26b | T26 accepted |
 
 File ownership check: `cli.py` is owned by T01 → T06 → T11 → T15 → T19, which are in different rounds. `zsh.sh` is owned by T07 → T10. `LICENSE` is owned by T01 → T09. No two tasks in the same round own the same file. T13, T14, T16 and T17 only depend on T01/T05, so they are pulled forward where they are free. Their milestone *acceptance* still happens in its milestone round.
 
