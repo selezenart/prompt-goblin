@@ -348,6 +348,18 @@ Owner wishes 2026-12-20: the still goblin redraws above the next prompt when the
 - Depends on: T29a.
 - Acceptance: each case has pass/fail; a fail becomes a finding for 02; the owner says yes or no to the new "z".
 
+### T30a Build the pinned goblin area, `redraw = "pinned"` (M)
+- Goal: `redraw` accepts `"pinned"` (design-t30 §2), baked as `__GOBLIN_REDRAW=pinned`; `goblin status --pinned [--wake] --cols=N` prints `H` and the area escapes (§2); the zsh hook renders at init (replacing the greeting picture, `--wake` under the T28 guard), makes room on the first prompt in a terminal without an area, paints from the cached picture on every prompt after a real command, re-renders only on a mood or size change, moves the cursor below the area after `clear`/`reset`, replaces the built-in `clear-screen` widget, suspends the area under `H + 6` rows and resets the region on exit (§3); new `tests/vtscreen.py`; README: `redraw = "pinned"` marked experimental, zsh only, with the §4 gaps in one short list.
+- Owns: `src/prompt_goblin/cli.py` (`cmd_init` header value, status arguments, `cmd_status`), `src/prompt_goblin/config.py` (`_valid` for `redraw`), `src/prompt_goblin/sprites.py` (only if a width-taking helper is needed), `src/prompt_goblin/hooks/zsh.sh`, `tests/stub_goblin.sh`, new `tests/vtscreen.py` and `tests/test_t30_pinned.py`, `README.md`.
+- Depends on: owner approval of design-t30; T29a (PR #19, branch `build/round-19`; this branch stacks on it). parallel: yes (only task in its round)
+- Acceptance: the full suite passes with existing tests unedited (only the stub gains `status --pinned`), on Python 3.9 too (CI); `tests/test_hotpath.py` passes; with `redraw` false or true the init output and the hook behaviour are byte for byte as in T29, and `bash.sh` is unchanged; all tests in design-t30 §5 pass with `set -u` and `set -e` in the rc file; no extra process on a prompt where mood and size are unchanged; `TRAPALRM` and empty Enter never paint; every `DECSTBM` the hook sends is inside `ESC7`/`ESC8`; the new tests take under 30 s and leave no process running.
+
+### T30b Look at it in macOS Terminal and iTerm2 (S, needs-owner: yes)
+- Goal: with `redraw = "pinned"`, in Terminal first, then iTerm2: (1) `seq 300`, then scroll up: are lines 1-280 in the scrollback? (2) `man ls`, page down: does the whole page scroll, top rows too? (3) `false`, `true` x3, `goblin pet`: the goblin changes in place, no new picture; (4) empty Enter, idle sleep: nothing moves; (5) `clear`, Ctrl-L, `reset`, `vim` then `:q`, `top` then `q`; (6) resize taller, shorter, very short, narrow; (7) new tab with text on screen, `source ~/.zshrc`, `exec zsh`, `zsh` then `exit`; (8) tmux if used; (9) does a prompt feel slower.
+- Owns: `04_test/output/manual-pixels.md` (new section).
+- Depends on: T30a.
+- Acceptance: each case has pass/fail; (1) and (2) decide design-t30 decision 2 (keep top, try bottom, or drop); the owner says keep the experiment, make it recommended, or drop it.
+
 ---
 
 ## Parallel groups (rounds)
@@ -375,6 +387,8 @@ Owner wishes 2026-12-20: the still goblin redraws above the next prompt when the
 | 20 | owner: T28b, before the merge | T28 accepted |
 | 21 | T29a (after the owner approves `design-t29.md`; branch `build/round-19`) | 03 review + 04 test |
 | 22 | owner: T29b, before the merge | T29 accepted |
+| 23 | T30a (after the owner approves `design-t30.md`; branch `build/round-20`, stacked on `build/round-19`) | 03 review + 04 test |
+| 24 | owner: T30b, before the merge | T30 kept, changed or dropped |
 
 File ownership check: `cli.py` is owned by T01 → T06 → T11 → T15 → T19, which are in different rounds. `zsh.sh` is owned by T07 → T10. `LICENSE` is owned by T01 → T09. No two tasks in the same round own the same file. T13, T14, T16 and T17 only depend on T01/T05, so they are pulled forward where they are free. Their milestone *acceptance* still happens in its milestone round.
 
