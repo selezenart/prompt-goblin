@@ -17,6 +17,7 @@ DEFAULT_CONFIG = {
     "show_exit_badge": True,
     "plant_side": "right",
     "garden_glance": True,
+    "greet": False,
 }
 
 DEFAULT_STATE = {

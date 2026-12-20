@@ -119,4 +119,6 @@ if [[ $(type -t __bp_interactive_mode) == function ]]; then
   }
 fi
 __goblin_baseline
+# Greeting (design-t28): once per terminal, at init time; never in precmd. Off unless `greet = true`.
+if [[ -n ${__GOBLIN_GREET-} && -t 1 && -n $__goblin_tty && ${GOBLIN_GREETED_TTY-} != "$__goblin_tty" ]]; then export GOBLIN_GREETED_TTY=$__goblin_tty; command goblin status --brief </dev/null 2>/dev/null; fi
 fi

@@ -151,4 +151,6 @@ if [[ -z $__goblin_why ]]; then
     return 0                                             # never non-zero (would act as the signal)
   }
 fi
+# Greeting (design-t28): once per terminal, at init time; never in precmd. Off unless `greet = true`.
+if [[ -n ${__GOBLIN_GREET-} && -t 1 && -n $TTY && ${GOBLIN_GREETED_TTY-} != "$TTY" ]]; then export GOBLIN_GREETED_TTY=$TTY; command goblin status --brief </dev/null 2>/dev/null; fi
 fi
