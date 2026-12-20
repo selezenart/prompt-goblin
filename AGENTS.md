@@ -30,7 +30,7 @@ Deliberate break from ICM layout: product code lives at the repo root, not in `0
 
 - 00_brief: SOW rev. 2.3 approved by owner, 2026-12-11 (rev. 2.2: 2026-12-09).
 - 01_architecture: approved 2026-12-09 (`01_architecture/output/check.md` = pass).
-- 02_build: rounds 1-3 and 5-12 merged to `main` (#1, #3-#12); rounds 13-14 merged (#14, which includes #13). Round 4 (T08 timing gate) deferred by owner 2026-12-10. Demo repo `prompt-goblin-demo`: T24c-T24f merged (its #1, #3). T24g: look approved by the owner, `docs/goblin.gif` made by `_tools/record_demo_gif.mjs` (`04_test/output/demo-check.md`); open: itch.io upload (owner). T26 design approved 2026-12-20 (`01_architecture/output/design-t26.md`); round 15 (T26a) in build. Owner: T22g (glance check by eye), campfire SOW §6 copy, T21, T02/T08 on a 42 machine.
+- 02_build: rounds 1-3 and 5-12 merged to `main` (#1, #3-#12); rounds 13-14 merged (#14, which includes #13). Round 4 (T08 timing gate) deferred by owner 2026-12-10. Demo repo `prompt-goblin-demo`: T24c-T24f merged (its #1, #3). T24g: look approved by the owner, `docs/goblin.gif` made by `_tools/record_demo_gif.mjs` (`04_test/output/demo-check.md`); open: itch.io upload (owner). T26 design approved 2026-12-20 (`01_architecture/output/design-t26.md`); round 15: T26a built, reviewed and tested, waiting for push and merge; then T26b (owner: look at it in real terminals, decide on animation). Owner: T26b, T22g (glance check by eye), campfire SOW §6 copy, T21, T02/T08 on a 42 machine.
 
 ## The one rule
 
