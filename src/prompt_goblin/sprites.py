@@ -4,6 +4,8 @@ The rects are the same as the demo's sprites.js (tests/data/sprites.js is a copy
 Two pixels, top and bottom, make one cell: a lower half block, or a space with a background.
 The upper half block is never used: with line spacing above 1.0 (macOS Terminal) it starts below the top
 of the cell and the background shows as a dark line. Cell backgrounds have no such gap.
+The lower half block can also end a hair above the bottom of its cell, so a cell with only a top pixel
+shows a thin line of its colour there. TERMINAL changes the body so that it has no such cells.
 """
 from __future__ import annotations
 
@@ -34,6 +36,13 @@ FACES = {
     "snort": ((6, 7, 1, 1, INK), (9, 5, 3, 3, WHITE), (10, 6, 1, 1, INK), (7, 10, 2, 1, INK),
               (13, 9, 1, 1, MUTE), (14, 8, 1, 1, MUTE)),
 }
+
+# The only differences from sprites.js, as (x, y, w, h, colour or None for empty), drawn last: the ears end
+# one pixel lower and the chin loses its two corners.
+TERMINAL = (
+    (0, 7, 3, 1, "#8fd14f"), (13, 7, 3, 1, "#8fd14f"),
+    (3, 12, 1, 1, None), (12, 12, 1, 1, None),
+)
 
 XTERM = {
     "#8fd14f": 113, "#a6e25b": 149, "#6aa33a": 71, "#c6f04a": 191, "#5b3f7a": 54,
@@ -66,7 +75,7 @@ def color_level(env) -> int:
 def _grid(mood: str):
     face = FACES.get(mood, FACES["ok"])
     grid = [[None] * SIZE for _ in range(SIZE)]
-    for x, y, w, h, c in FIXED + face:
+    for x, y, w, h, c in FIXED + face + TERMINAL:
         for j in range(y, y + h):
             for i in range(x, x + w):
                 grid[j][i] = c

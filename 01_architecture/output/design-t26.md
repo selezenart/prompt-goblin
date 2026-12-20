@@ -22,10 +22,10 @@ the two short lines; events and paths stay full width below.
                 
    ▄▄▄▄▄▄▄▄▄▄   
 ▄              ▄
-▄▄▄  ▄▄  ▄▄  ▄▄▄  mood      happy (age 1)
+     ▄▄  ▄▄       mood      happy (age 1)
      ▄    ▄       counters  commands=128 fails=9 commits=14 pets=3
       ▄▄▄▄      
-   ▄▄▄▄▄▄▄▄▄▄   
+    ▄▄▄▄▄▄▄▄    
                 
 last events (1):
   2026-12-20T10:02:00+01:00  command  {"name":"make","exit_code":0,"duration_ms":812}
@@ -122,6 +122,12 @@ Two pixels, top and bottom, make one cell:
 `▀` is never used (changed 2026-12-20 after the owner's look in a real terminal): with line spacing above
 1.0 it starts below the top of its cell, and the background showed as dark lines over the ears, eyes, mouth
 and chin. A cell background has no such gap, so the top pixel is always the background.
+
+Second look, same day: in the owner's terminal `▄` ends 1 of 28 screen pixels above the bottom of its cell,
+so cells with only a top pixel showed a thin light line under the ears and beside the neck. The terminal
+sprite therefore differs from `sprites.js` in eight pixels (`TERMINAL` in `sprites.py`): the ears end one
+pixel lower (x 0-2 and 13-15, y 7) and the chin loses its corners (x 3 and 12, y 12). Only the "z" of
+sleepy (and snort, which `status` never shows) still has such cells.
 
 A colour change writes one `ESC[0;…m`; every row ends with `ESC[0m`. No other escape codes are used, and
 no background runs to the end of a line. One sprite is under 1 KB.

@@ -43,6 +43,16 @@ def _js_grid(mood):
     return grid
 
 
+def _terminal_grid(mood):
+    """sprites.js plus the only allowed differences (design-t26 section 4): longer ears, no chin corners."""
+    grid = _js_grid(mood)
+    for x in (0, 1, 2, 13, 14, 15):
+        assert grid[7][x] is None
+        grid[7][x] = "#8fd14f"
+    grid[12][3] = grid[12][12] = None
+    return grid
+
+
 def _decode(lines, level):
     """First 16 cells of 8 terminal rows -> 16x16 of '#rrggbb' or None. Rejects any other escape code."""
     grid = [[None] * 16 for _ in range(16)]
@@ -132,27 +142,27 @@ def is_sprite(out):
 
 @pytest.mark.parametrize("level,colorterm", [(256, None), (24, "truecolor")])
 @pytest.mark.parametrize("mood", ["ok", "happy", "sad", "panic", "sleepy", "love"])
-def test_cli_pixels_equal_the_demo_rects(env, mood, level, colorterm):
+def test_cli_pixels_equal_the_demo_rects_with_the_terminal_changes(env, mood, level, colorterm):
     put_state(env, mood=mood)
     if colorterm:
         env["COLORTERM"] = colorterm
     lines = pty(env).split("\n")
-    assert _decode(lines[:8], level) == _js_grid(mood)
+    assert _decode(lines[:8], level) == _terminal_grid(mood)
     assert all(ln.endswith("\x1b[0m") for ln in lines[:3] + lines[5:8])
 
 
 @pytest.mark.parametrize("level", [256, 24])
 def test_snort_and_unknown_pixels_equal_the_demo_rects(level):
     # snort is never stored (state._MOODS), so it is checked on the module; an unknown key draws ok
-    assert _decode(sprites.rows("snort", level), level) == _js_grid("snort")
-    assert _decode(sprites.rows("no-such-mood", level), level) == _js_grid("ok")
+    assert _decode(sprites.rows("snort", level), level) == _terminal_grid("snort")
+    assert _decode(sprites.rows("no-such-mood", level), level) == _terminal_grid("ok")
 
 
 @pytest.mark.parametrize("mood", [None, "zzz", "snort", 5])
 def test_unknown_or_unstorable_mood_in_state_shows_ok(env, mood):
     put_state(env, mood=mood)
     lines = pty(env).split("\n")
-    assert _decode(lines[:8], 256) == _js_grid("ok")
+    assert _decode(lines[:8], 256) == _terminal_grid("ok")
     assert CSI.sub("", lines[3]).endswith("mood      ok (age 0)")
 
 

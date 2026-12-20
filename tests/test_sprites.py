@@ -54,6 +54,13 @@ def test_each_sprite_is_8_rows_of_16_cells_and_ends_reset(mood, level):
                 assert re.fullmatch(r"0|0;(7;38;2(;\d+){3}|38;2(;\d+){3}|48;2(;\d+){3}|38;2(;\d+){3};48;2(;\d+){3})", seq), seq
 
 
+@pytest.mark.parametrize("mood", ["ok", "happy", "sad", "panic", "sleepy", "love"])
+def test_the_body_has_no_cell_with_only_a_top_pixel(mood):
+    # such a cell shows a thin line of its colour under it in macOS Terminal; only the sleepy "z" keeps them
+    for r, row in enumerate(sprites.rows(mood, 256)):
+        assert "\x1b[0;7;" not in row or (mood == "sleepy" and r < 2), (mood, r)
+
+
 def test_unknown_mood_draws_ok():
     assert sprites.rows("nonsense", 256) == sprites.rows("ok", 256)
 
