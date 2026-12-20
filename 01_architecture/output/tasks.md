@@ -318,6 +318,21 @@ Design: `design-t27.md`. Owner choice 2026-12-20: a new option, blinking and sma
 - Depends on: T27a.
 - Acceptance: each mood has pass/fail; a fail becomes a finding for 02.
 
+### T28 Goblin greets a new terminal (design: `design-t28.md`, waits for owner approval)
+Owner wish 2026-12-20: the still pixel goblin with the `mood` and `counters` lines once above the first prompt of a new terminal; not above later prompts, no animation. Built on round 17 (branch `build/round-18`).
+
+### T28a Build `--brief`, `greet` and the init-time greeting (S)
+- Goal: `goblin status --brief` (design-t28 §1.1); config key `greet`, default false (§1.2); `goblin init` adds the header line `__GOBLIN_GREET=` / `__GOBLIN_GREET=1` after the two existing lines (§1.3); both hooks print the greeting once, last inside their `if` body, guarded by `GOBLIN_GREETED_TTY` (§1.4, §2); README changes exactly as §5.
+- Owns: `src/prompt_goblin/cli.py` (status arguments, `cmd_status`, `cmd_init` only), `src/prompt_goblin/state.py` (`DEFAULT_CONFIG` only), `src/prompt_goblin/hooks/zsh.sh` and `bash.sh` (the one greeting statement each), new `tests/test_greet.py`, `README.md`.
+- Depends on: owner approval of design-t28; T27a. parallel: yes (only task in its round)
+- Acceptance: the full suite passes unchanged, on Python 3.9 too (CI); `goblin prompt`, `goblin record`, `precmd` and `preexec` are byte for byte unchanged and `tests/test_hotpath.py` passes; with `greet` false the init output differs only by the `__GOBLIN_GREET=` line and no extra process starts; `goblin status --brief` equals the first two lines of `goblin status` (terminal and pipe) and creates or changes nothing on disk; in a pty with `greet = true`, zsh and bash each: an interactive shell greets once; `source ~/.zshrc` (or `~/.bashrc`), `exec zsh` / `exec bash` and a nested shell do not greet again; a shell with a different `$TTY` in the inherited `GOBLIN_GREETED_TTY` greets; `zsh -c`, `bash -c` and output to a pipe never greet; a narrow window or `NO_COLOR` shows the text-face lines; the new tests take under 15 s and leave no process running.
+
+### T28b Look at it in a real terminal (S, needs-owner: yes)
+- Goal: with `greet = true` in the config: a new Terminal window and tab, a tmux pane, a VS Code terminal, an ssh login (if the other host has goblin); then `source ~/.zshrc`, `exec zsh` and `zsh` in the same tab (no second goblin); a narrow window; check that start-up does not feel slower.
+- Owns: `04_test/output/manual-pixels.md` (new section).
+- Depends on: T28a.
+- Acceptance: each case has pass/fail; a fail becomes a finding for 02.
+
 ---
 
 ## Parallel groups (rounds)
@@ -341,6 +356,8 @@ Design: `design-t27.md`. Owner choice 2026-12-20: a new option, blinking and sma
 | 16 | owner: T26b | T26 accepted |
 | 17 | T27a (after the owner approves `design-t27.md`) | 03 review + 04 test |
 | 18 | owner: T27b, before the merge | T27 accepted |
+| 19 | T28a (after the owner approves `design-t28.md`; branch `build/round-18`) | 03 review + 04 test |
+| 20 | owner: T28b, before the merge | T28 accepted |
 
 File ownership check: `cli.py` is owned by T01 → T06 → T11 → T15 → T19, which are in different rounds. `zsh.sh` is owned by T07 → T10. `LICENSE` is owned by T01 → T09. No two tasks in the same round own the same file. T13, T14, T16 and T17 only depend on T01/T05, so they are pulled forward where they are free. Their milestone *acceptance* still happens in its milestone round.
 
