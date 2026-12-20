@@ -303,7 +303,7 @@ Design: `design-t26.md`. Owner decision D2 (2026-12-11): the real terminal also 
 - Depends on: T26a.
 - Acceptance: each terminal has pass/fail and its `TERM`/`COLORTERM`; a fail becomes a finding for 02.
 
-### T27 Moving goblin: `goblin status --animate` (design approved 2026-12-20)
+### T27 Moving goblin: `goblin status --animate` (design approved 2026-12-20; look approved by the owner the same day)
 Design: `design-t27.md`. Owner choice 2026-12-20: a new option, blinking and small moves until Ctrl-C. Plain and piped `goblin status` stay unchanged. Owner decisions 1-6: all as recommended, with the mood followed live.
 
 ### T27a Build `--animate` (M)
