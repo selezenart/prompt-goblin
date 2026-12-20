@@ -348,6 +348,8 @@ Owner wishes 2026-12-20: the still goblin redraws above the next prompt when the
 - Depends on: T29a.
 - Acceptance: each case has pass/fail; a fail becomes a finding for 02; the owner says yes or no to the new "z".
 
+**T30 dropped 2026-12-21** after the owner's checks in macOS Terminal (scrollback lost, `less` scrambled); see `design-t30.md`. T30a and T30b will not be built.
+
 ### T30a Build the pinned goblin area, `redraw = "pinned"` (M)
 - Goal: `redraw` accepts `"pinned"` (design-t30 §2), baked as `__GOBLIN_REDRAW=pinned`; `goblin status --pinned [--wake] --cols=N` prints `H` and the area escapes (§2); the zsh hook renders at init (replacing the greeting picture, `--wake` under the T28 guard), makes room on the first prompt in a terminal without an area, paints from the cached picture on every prompt after a real command, re-renders only on a mood or size change, moves the cursor below the area after `clear`/`reset`, replaces the built-in `clear-screen` widget, suspends the area under `H + 6` rows and resets the region on exit (§3); new `tests/vtscreen.py`; README: `redraw = "pinned"` marked experimental, zsh only, with the §4 gaps in one short list.
 - Owns: `src/prompt_goblin/cli.py` (`cmd_init` header value, status arguments, `cmd_status`), `src/prompt_goblin/config.py` (`_valid` for `redraw`), `src/prompt_goblin/sprites.py` (only if a width-taking helper is needed), `src/prompt_goblin/hooks/zsh.sh`, `tests/stub_goblin.sh`, new `tests/vtscreen.py` and `tests/test_t30_pinned.py`, `README.md`.
