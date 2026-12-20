@@ -38,8 +38,8 @@ FACES = {
 }
 
 # The only differences from sprites.js, as (x, y, w, h, colour or None for empty), drawn last: the head
-# is one pixel taller (a thicker bright strip), the ears start and end one pixel lower, the chin loses its two
-# corners, and its shadow is two pixels thick.
+# is one pixel taller (a thicker bright strip), the ear tips start and the ears end one pixel
+# lower, the chin loses its two corners, and its shadow is two pixels thick.
 TERMINAL = (
     (3, 2, 10, 1, "#a6e25b"), (4, 2, 8, 1, "#c6f04a"),
     (0, 5, 1, 1, None), (15, 5, 1, 1, None),
