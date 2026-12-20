@@ -1,5 +1,5 @@
-# prompt-goblin zsh hook (core). `goblin init zsh` prepends __GOBLIN_IDLE_S and
-# __GOBLIN_PLACEMENT before this text. Defines nothing unless interactive and
+# prompt-goblin zsh hook (core). `goblin init zsh` prepends __GOBLIN_IDLE_S,
+# __GOBLIN_PLACEMENT and __GOBLIN_GREET before this text. Defines nothing unless interactive and
 # `goblin` is on PATH. Never runs setopt/unsetopt.
 # The body is one `if`, never a top-level `return`: this text is eval'ed from
 # .zshrc, where `return` would abort the user's whole rc file.
@@ -151,4 +151,6 @@ if [[ -z $__goblin_why ]]; then
     return 0                                             # never non-zero (would act as the signal)
   }
 fi
+# Greeting (design-t28): once per terminal, at init time; never in precmd. Off unless `greet = true`.
+if [[ -n ${__GOBLIN_GREET-} && -t 1 && -n $TTY && ${GOBLIN_GREETED_TTY-} != "$TTY" ]]; then export GOBLIN_GREETED_TTY=$TTY; command goblin status --brief </dev/null 2>/dev/null || :; fi
 fi

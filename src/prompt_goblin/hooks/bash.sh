@@ -1,5 +1,5 @@
-# prompt-goblin bash hook (core). `goblin init bash` prepends __GOBLIN_IDLE_S and
-# __GOBLIN_PLACEMENT, then the (guarded) vendored bash-preexec, then this text.
+# prompt-goblin bash hook (core). `goblin init bash` prepends __GOBLIN_IDLE_S,
+# __GOBLIN_PLACEMENT and __GOBLIN_GREET, then the (guarded) vendored bash-preexec, then this text.
 # Defines nothing unless interactive, `goblin` is on PATH and bash-preexec is loaded.
 # The body is one `if`, never a top-level `return`: this text is eval'ed from
 # .bashrc, where `return` would abort the user's whole rc file.
@@ -119,4 +119,6 @@ if [[ $(type -t __bp_interactive_mode) == function ]]; then
   }
 fi
 __goblin_baseline
+# Greeting (design-t28): once per terminal, at init time; never in precmd. Off unless `greet = true`.
+if [[ -n ${__GOBLIN_GREET-} && -t 1 && -n $__goblin_tty && ${GOBLIN_GREETED_TTY-} != "$__goblin_tty" ]]; then export GOBLIN_GREETED_TTY=$__goblin_tty; command goblin status --brief </dev/null 2>/dev/null || :; fi
 fi

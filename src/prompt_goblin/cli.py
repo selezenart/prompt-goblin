@@ -158,8 +158,10 @@ def cmd_init(shell: str) -> None:
         return
     from . import state
 
-    idle = _idle_seconds(_refreshed_config(state))
-    parts = ["__GOBLIN_IDLE_S=%d\n__GOBLIN_PLACEMENT=${GOBLIN_PLACEMENT:-default}\n" % idle]
+    cfg = _refreshed_config(state)
+    idle = _idle_seconds(cfg)
+    greet = "1" if cfg.get("greet") is True else ""
+    parts = ["__GOBLIN_IDLE_S=%d\n__GOBLIN_PLACEMENT=${GOBLIN_PLACEMENT:-default}\n__GOBLIN_GREET=%s\n" % (idle, greet)]
     hooks = os.path.join(os.path.dirname(os.path.abspath(__file__)), "hooks")
     def _read(name: str) -> str:
         path = os.path.join(hooks, name)
@@ -372,8 +374,9 @@ def _play_animation() -> None:
         _debug()
 
 
-def cmd_status(animate: bool = False) -> None:
-    """Mood, counters, last 5 events as stored, and the file paths. Read-only; never raises."""
+def cmd_status(animate: bool = False, brief: bool = False) -> None:
+    """Mood, counters, last 5 events as stored, and the file paths. Read-only; never raises.
+    `brief`: only the first two lines (with the goblin), for the greeting of a new terminal."""
     if animate:
         _play_animation()
     try:
@@ -381,6 +384,14 @@ def cmd_status(animate: bool = False) -> None:
 
         st = state.load_state()
         head = _status_lines(st)
+        if brief:
+            text = "\n".join(_status_head(st["mood"], head)) + "\n"
+            try:
+                sys.stdout.write(text)
+            except UnicodeEncodeError:
+                enc = sys.stdout.encoding or "ascii"
+                sys.stdout.write(text.encode(enc, "replace").decode(enc))
+            return
         lines = []
         recent = events.read_recent(5)
         lines.append("last events (%d):" % len(recent) if recent else "last events: none")
@@ -779,12 +790,13 @@ def _dispatch_other(argv: list) -> None:
         sp = sub.add_parser(name)
         if name == "status":
             sp.add_argument("--animate", action="store_true")
+            sp.add_argument("--brief", action="store_true")
     ns = p.parse_args(argv)
     table = {"pet": cmd_pet, "feed": cmd_feed,
              "sleep": cmd_sleep, "status": cmd_status, "doctor": cmd_doctor}
     fn = table.get(ns.cmd)
     if fn is cmd_status:
-        cmd_status(ns.animate)
+        cmd_status(ns.animate, ns.brief)
     elif fn:
         fn()
 
