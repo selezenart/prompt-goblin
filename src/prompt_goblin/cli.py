@@ -336,16 +336,51 @@ def _status_head(mood_name: str, head: list) -> list:
         return head
 
 
-def cmd_status() -> None:
+def _status_lines(st: dict) -> list:
+    c = st["counters"]
+    return ["mood      %s (age %d)" % (st["mood"], st["mood_age"]),
+            "counters  commands=%d fails=%d commits=%d pets=%d"
+            % (c["commands"], c["fails"], c["commits"], c["pets"])]
+
+
+def _play_animation() -> None:
+    """`--animate`: play on a terminal until Ctrl-C; in every other case do nothing."""
+    try:
+        if not sys.stdout.isatty():
+            return
+        import signal
+
+        from . import animate, config, state
+
+        def stop(*_args):
+            # only the first Ctrl-C counts: a second one must not cut off the erase or the status after it
+            signal.signal(signal.SIGINT, signal.SIG_IGN)
+            raise KeyboardInterrupt
+
+        signal.signal(signal.SIGINT, stop)
+        if not config.load_config().get("color", True):
+            return
+
+        def load():
+            st = state.load_state()
+            return st["mood"], _status_lines(st)
+
+        animate.play(load, sys.stdout, os.environ)
+    except KeyboardInterrupt:
+        pass
+    except Exception:
+        _debug()
+
+
+def cmd_status(animate: bool = False) -> None:
     """Mood, counters, last 5 events as stored, and the file paths. Read-only; never raises."""
+    if animate:
+        _play_animation()
     try:
         from . import config, events, state
 
         st = state.load_state()
-        c = st["counters"]
-        head = ["mood      %s (age %d)" % (st["mood"], st["mood_age"]),
-                "counters  commands=%d fails=%d commits=%d pets=%d"
-                % (c["commands"], c["fails"], c["commits"], c["pets"])]
+        head = _status_lines(st)
         lines = []
         recent = events.read_recent(5)
         lines.append("last events (%d):" % len(recent) if recent else "last events: none")
@@ -741,12 +776,16 @@ def _dispatch_other(argv: list) -> None:
     sub = p.add_subparsers(dest="cmd")
     sub.add_parser("init").add_argument("shell", choices=("zsh", "bash"))
     for name in ("pet", "feed", "sleep", "status", "doctor"):
-        sub.add_parser(name)
+        sp = sub.add_parser(name)
+        if name == "status":
+            sp.add_argument("--animate", action="store_true")
     ns = p.parse_args(argv)
     table = {"pet": cmd_pet, "feed": cmd_feed,
              "sleep": cmd_sleep, "status": cmd_status, "doctor": cmd_doctor}
     fn = table.get(ns.cmd)
-    if fn:
+    if fn is cmd_status:
+        cmd_status(ns.animate)
+    elif fn:
         fn()
 
 

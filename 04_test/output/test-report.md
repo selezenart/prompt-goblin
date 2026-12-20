@@ -1,42 +1,44 @@
-# Test report - round 15 (T26a, commit 8a72638, branch build/round-15)
+# Test report: T27a `goblin status --animate` (round 17, branch build/round-17)
 
-Verdict: PASS
+Verdict: **FAIL (one bug, low to medium: second Ctrl-C during teardown)**. Everything else in the acceptance list passes.
 
-Full suite (`.venv/bin/python -m pytest`, Python 3.14, run in four foreground parts): 985 passed, 1 skipped, 0 failed.
-That is the builder's 939 + 1 skipped, plus 46 new tests in `tests/test_t26_acceptance.py`. The skip is the same one as before the round.
-No production code or existing test was edited. No bugs found.
+Method: the real `.venv/bin/goblin` in a pty (pexpect), the real 0.2 s tick, isolated HOME/XDG_*/USELESS_FRIENDS_EVENTS, output drained continuously (a tty drops unread output on Ctrl-C). A screen model replays the output. New file `tests/test_t27_acceptance.py` (11 tests, about 8 s, 4 runs green). The full suite was not run (the owner runs it). Existing tests and production code were not touched.
 
-## Criteria
+## Acceptance items
 
-| Criterion (tasks.md T26a, design-t26) | Check | Result |
+| Item | Result | Evidence |
 |---|---|---|
-| Acceptance set `test_sprites`, `test_status_pixels`, `test_status_doctor`, `test_r8_e2e`, `test_hotpath` | part of the full suite | pass |
-| `goblin status \| cat` byte for byte as before | parent (`git archive 8a72638~1`) vs 8a72638, real CLI: 9 states (fresh, happy with 10^30 counters, sad, panic, sleepy, love, `color = false`, unknown mood, corrupt config) x pipe and file, 3 events each | identical, 0 diffs |
-| Same, in a Latin-1 locale with an emoji event | same script | differs only as designed: parent prints nothing, new prints the text with `?` (the section 5 bug fix) |
-| Existing status tests not edited | `git diff 8a72638~1 8a72638 --stat` shows only new test files plus one `FORBIDDEN` entry in `test_hotpath.py` | pass |
-| `cmp tests/data/sprites.js <demo>/sprites.js` silent | run | pass |
-| `sprites` not on the prompt path | `test_hotpath.py` | pass |
-| Pixels = demo rects, all moods, both levels | pty run of the real CLI, escape output decoded to a 16x16 grid, compared with rects read by Node from `tests/data/sprites.js`; colour indices from the design table | ok, happy, sad, panic, sleepy, love x 256/24-bit: all equal. snort and unknown key (via `sprites.rows`, snort is never stored): equal. No other escape code than `0;38/48;...` and the reset. New tests: `test_cli_pixels_equal_the_demo_rects`, `test_snort_and_unknown_pixels_equal_the_demo_rects` |
-| Sprite conditions (section 3) | edge script and new tests | `NO_COLOR=""` sprite; `NO_COLOR=1`, `TERM` unset/empty/dumb/xterm/xterm-kitty text face; `COLORTERM=TRUECOLOR` (upper case) gives 256; TMUX + `screen-256color` + truecolor gives 24-bit, without TMUX gives 256; `COLUMNS=10` ignored; `LANG=C` without UTF-8 mode draws the sprite (Python coerces to UTF-8, as the design says); Latin-1 and US-ASCII locales give the text face |
-| Width | cols 0, 1, 17, 18, 62: text face; 63 (exact need), 64, 200, 1000: sprite. Counters 10^30 and age 10^40 fall back at 80 columns, sprite at 160 | pass |
-| Max 17 lines with 5 events | `test_status_is_at_most_17_lines_with_five_events` | pass |
-| Failure behaviour (section 5) | corrupt state (garbage, list, empty, NUL), unknown/int/null/snort mood in state, corrupt config, `color = "false"` and `color = 0` (wrong type is ignored, sprite stays), stdout closed (`>&-`) with and without a pty, `| head -c 1`, `2>&-` | rc 0, empty stderr, mood line `ok` where the state is unusable |
-| Status stays read-only | fresh HOME, pty run, walk the tree afterwards | no files created |
-| Text face per mood | `NO_COLOR=1`: ok, happy, sad, panic, sleepy, love | `mood  <m> (age N)  <face>` as the design mock-up B |
-| Python 3.9 (CI) | `/usr/bin/python3` 3.9.6: `import prompt_goblin.cli, prompt_goblin.sprites`, `rows`, `color_level` | pass. The pty tests were not run on 3.9 (no pytest/pexpect there) |
+| Real 0.2 s tick plays | pass | panic: 15 frame writes in 3 s; ok/happy/sad/sleepy/love 2-3 writes in 3 s |
+| Ctrl-C: screen equals plain `goblin status`, all six moods, exit 0, cursor visible | pass | all six moods, real tick, replayed screen == plain screen, exit 0 |
+| Live mood change | pass (existing test only) | `test_mood_change_shows_while_playing`; not re-run by hand |
+| Ctrl-C at 20, 50, 100, 150, 200, 300, 450 ms (panic and ok) | pass | final == plain, exit 0, no traceback. Ctrl-C at 0 ms hits the interpreter start-up and kills it with SIGINT (same as any Python program, not a bug) |
+| Two Ctrl-C quickly | **FAIL (intermittent)** | see bug 1; about 4 of 60 runs with a gap of 0-50 ms |
+| SIGTERM, SIGHUP, SIGKILL | pass | 3 runs each: dies by the signal, cursor visible (last `?25h` after last `?25l`) |
+| Ctrl-Z, `fg`, `bg`, `&` in zsh and bash | pass | real shells with the real goblin: Ctrl-Z returns to the prompt with the cursor visible; `fg` draws a new block (about 3 KB), Ctrl-C then rc 0; after `bg` and after `&` the job ends by itself ("done") |
+| Narrow, under 9 rows, resize while playing | pass | resize to 8 rows, 5 rows, 20 cols, 40 cols: it stops by itself, exit 0, cursor visible; starting narrow or short is covered by existing tests |
+| NO_COLOR, `color = false`, TERM=dumb, latin-1 | pass | each prints the plain status at once (byte-equal, exit 0, no frames). Baseline shows the sprite |
+| `--animate | cat` equals plain piped output | pass | byte-equal, exit 0 |
+| Nothing created or changed on disk | pass | tree, sizes and mtimes unchanged (new test and manual check). No `.pyc` written with PYTHONDONTWRITEBYTECODE=1 |
+| CPU | pass | panic, 10 s: CPU time 0.15 s to 0.16 s (0.01 s), RSS about 12-19 MB |
+| Python 3.9.6 (system, no pytest) | pass | `PYTHONPATH=src`, stdlib `pty`, `prompt_goblin.cli.main(['status','--animate'])`, mood happy: frame drawn, Ctrl-C, exit 0, mood line printed, cursor visible, no traceback. Nothing installed |
+| Half blocks outside the face | not checked here | covered by existing `test_animate.py`; no new evidence |
+| New tests under 15 s, no process left | pass | new file 8 s; `pgrep` shows no goblin left from this run |
 
-## New file
+## Bugs
 
-`tests/test_t26_acceptance.py` (46 tests, pty, skips without pexpect). It fills these gaps in the builder's tests: their pixel tests only checked structure, not the pixels against `sprites.js`; no test for tmux/screen through the CLI, width 0 or tiny widths, huge counters or age, corrupt state or config through the CLI, unknown mood in state, or closed stdout and broken pipe.
+### 1. A second Ctrl-C during teardown leaves a half-finished screen or kills the command (intermittent)
+Cause, from the code: `cli.main` catches `BaseException` (cli.py around line 791-798) and exits 0 quietly. A KeyboardInterrupt that arrives while `play` writes the erase, or while the normal status prints, is therefore swallowed; in another run Python died by SIGINT.
+Observed (continuous reader, real tick, `goblin status --animate`, panic mood):
+- exit 0, but the screen still shows the last animation frame and the status is missing (output ends with `?25h^C^C`);
+- in another run: killed by signal 2 while printing the paths (status cut off after `state.json`).
+Steps: `.venv/bin/python` with pexpect, spawn `goblin status --animate`, wait 0.08-0.3 s, send `\x03`, then `\x03` again 0-10 ms later; repeat 20 times. About 4 of 60 runs failed. The old timing probe was in the scratchpad (not committed).
+Suggested fix (for the implementer, not applied): ignore SIGINT after the first one while erasing and printing the final status, or finish the erase and the plain status in a `try/finally`.
+Not added as a test because it is intermittent.
 
-## Not tested
+**Update after the fix:** a second Ctrl-C is now ignored; 60 runs (gaps 0-50 ms): exit 0, status always complete. Covered by `test_a_second_ctrl_c_does_not_cut_off_the_status`.
 
-- Real terminals (T26b, manual): gaps between rows, contrast, how the exact-fit line (63 columns at 63) wraps.
-- tmux (not installed here) and GNU screen as programs: only the `TERM`/`TMUX`/`COLORTERM` values were set.
-- Pty tests on Python 3.9; Windows.
-- A broken pipe on output larger than the pipe buffer (status output is under 64 KB, so it cannot happen).
+## New test file
+`tests/test_t27_acceptance.py`: real tick plus final screen, early Ctrl-C (50, 150, 300 ms), three signals, three no-sprite cases (NO_COLOR, TERM=dumb, latin-1) ending by themselves, nothing changed on disk.
 
-## Notes (not failures)
-
-- In a Latin-1 locale, piped output with an emoji event is no longer empty; it now has `?`. This is the intended fix, and the only byte difference from the parent.
-- The `mood_age` and counters values have no limit; very large ones just make the sprite step aside.
+## Not checked
+tmux and GNU screen; a real terminal emulator (T27b); mid-frame kill window (design section 4 limit).

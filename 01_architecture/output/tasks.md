@@ -303,6 +303,21 @@ Design: `design-t26.md`. Owner decision D2 (2026-12-11): the real terminal also 
 - Depends on: T26a.
 - Acceptance: each terminal has pass/fail and its `TERM`/`COLORTERM`; a fail becomes a finding for 02.
 
+### T27 Moving goblin: `goblin status --animate` (design approved 2026-12-20; look approved by the owner the same day)
+Design: `design-t27.md`. Owner choice 2026-12-20: a new option, blinking and small moves until Ctrl-C. Plain and piped `goblin status` stay unchanged. Owner decisions 1-6: all as recommended, with the mood followed live.
+
+### T27a Build `--animate` (M)
+- Goal: new `src/prompt_goblin/animate.py` (`MOVES`, `frame`, `play`; design-t27 §1-§4); `sprites.rows` takes an optional face and `beside` is split for reuse (§2); `goblin status --animate` plays, then prints the normal status (§3, §5); README row and two sentences (§5). `animate` is imported only for `--animate`.
+- Owns: new `src/prompt_goblin/animate.py`, `src/prompt_goblin/sprites.py`, `src/prompt_goblin/cli.py` (status and its arguments only), new `tests/test_animate.py`, new `tests/test_status_animate.py`, `tests/test_hotpath.py` (one `FORBIDDEN` entry), `README.md`.
+- Depends on: owner approval of design-t27; T26a. parallel: yes (only task in its round)
+- Acceptance: `python3 -m pytest tests/test_animate.py tests/test_status_animate.py tests/test_sprites.py tests/test_status_pixels.py tests/test_t26_acceptance.py tests/test_hotpath.py -q`, then the full suite, on Python 3.9 too (CI); existing status and sprite tests are not edited; with the same state, `goblin status` in a terminal and in a pipe is byte for byte the same as before the change, and `goblin status --animate | cat` equals `goblin status | cat`; after Ctrl-C the screen equals plain `goblin status` for all six moods and the exit code is 0; a mood change in the state file shows while playing; after SIGTERM, SIGHUP, SIGKILL (between frames) and Ctrl-Z the cursor is visible; `fg` draws a new block, `bg` and `&` end by themselves; too narrow or under 9 rows never plays; the command creates nothing on disk; no half blocks outside the face that the still goblin does not have; the new tests take under 15 s and leave no process running.
+
+### T27b Look at it in a real terminal (S, needs-owner: yes)
+- Goal: `goblin status --animate` by eye in the owner's terminal, before the merge: ok, happy (a successful `make`), sad, panic, sleepy and love. Look for thin lines during the blink and the hop, flicker, speed, and the cursor; change the mood from a second window; Ctrl-Z and `fg`; make the window narrow; Ctrl-C.
+- Owns: `04_test/output/manual-pixels.md` (new section).
+- Depends on: T27a.
+- Acceptance: each mood has pass/fail; a fail becomes a finding for 02.
+
 ---
 
 ## Parallel groups (rounds)
@@ -324,6 +339,8 @@ Design: `design-t26.md`. Owner decision D2 (2026-12-11): the real terminal also 
 | 14 | T24f; owner: T24g | v1.1 accepted |
 | 15 | T26a (after the owner approves `design-t26.md`) | 03 review + 04 test |
 | 16 | owner: T26b | T26 accepted |
+| 17 | T27a (after the owner approves `design-t27.md`) | 03 review + 04 test |
+| 18 | owner: T27b, before the merge | T27 accepted |
 
 File ownership check: `cli.py` is owned by T01 → T06 → T11 → T15 → T19, which are in different rounds. `zsh.sh` is owned by T07 → T10. `LICENSE` is owned by T01 → T09. No two tasks in the same round own the same file. T13, T14, T16 and T17 only depend on T01/T05, so they are pulled forward where they are free. Their milestone *acceptance* still happens in its milestone round.
 

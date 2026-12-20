@@ -1,48 +1,60 @@
-# Review: Round 16, T26b findings (pixel goblin without thin lines)
+# Review: Round 17, T27a (`goblin status --animate`), third review
 
-Scope: `git diff origin/main...HEAD` on `build/round-16`, 3 commits up to 467d87f. Reference: `design-t26.md` section 4.
+Scope: the fixes for the last two findings, uncommitted on top of eb8f65b (`tests/test_t27_acceptance.py`, `design-t27.md`). Product code is unchanged since eb8f65b, so the results of the second review below still hold.
 
-**Verdict: APPROVED (0 blocker, 0 should-fix, 3 nit).**
+**Verdict: APPROVED (0 blocker, 0 should-fix, 1 nit).**
 
 ## Findings
 
-1. **nit** `01_architecture/output/design-t26.md:206`: section 8 still says "Not seen in a real terminal yet", but section 4 now describes three looks by the owner. Suggestion: say it was seen in macOS Terminal, and which terminals are still untested.
-2. **nit** `01_architecture/output/design-t26.md:74-79`: section 2 says the test keeps `sprites.py` equal to `sprites.js` and does not mention `TERMINAL`. Someone who changes the demo sprite would not learn there that `TERMINAL` is drawn on top and may need a change too. Suggestion: one sentence pointing to section 4.
-3. **nit** `src/prompt_goblin/sprites.py:41`: "the ears start and end one pixel lower" holds only for the outer column at the start: x 0 and 15 now start at y 6, while x 1-2 and 13-14 still start at y 4. The design doc has the exact coordinates. Suggestion: "the ears' outer column starts, and the whole ear ends, one pixel lower".
+1. **nit** `tests/test_t27_acceptance.py:98` (`test_ctrl_c_soon_after_the_first_frame[0]`): with delay 0 the Ctrl-C comes right after the first frame. Design section 4 lists that moment as a limit where an old frame may stay, and the test would then fail. It did not happen in 250 runs without extra load, so this is only a possible rare flake. Suggestion if it ever fails: use `wait=2` for that case.
 
-## Checked
+## Findings of the second review
 
-| Check | How | Result |
-|---|---|---|
-| `rows()` / `_grid` | all 7 sprites at levels 24 and 256, decoded to 16x16 and compared with `sprites.js` plus the listed changes | equal |
-| Face unchanged | pixels x 3-12, y 4-11 of each sprite compared with `sprites.js` | no difference |
-| `sprites.js` copy | `cmp` with the demo; not in the diff | same |
-| Half blocks left | printed cells of every sprite | `▀` never; `▄` only in the face and the sleepy "z" (and the snort puffs, which status never shows) |
-| Reverse video | code read and decoded; only for cells with just a top pixel, and each sequence starts with `0`, so it cannot leak into the next cell or the text | correct |
-| Size | longest sprite 817 characters (panic, 24-bit) | under 1 KB as documented |
-| Piped and text-face output | `cli.py` is not in the diff; a pipe returns before `sprites` is imported; `test_status_pixels.py` | unaffected |
-| Prompt hot path | importing `cli` does not load `sprites`; the only import is inside `_status_head`; `test_hotpath.py` still forbids it (read, not run here) | correct |
-| Python 3.9 | `rows` for all sprites on 3.9.6 | works |
-| Mock-up, section 4 table, README, AGENTS.md | mock-up compared with the real happy sprite | match, apart from the nits |
-| Privacy | diff searched for local paths and emails; commit authors and messages read | clean |
-
-Tests run: `test_sprites.py`, `test_t26_acceptance.py`, `test_status_pixels.py`: 109 passed. The full suite was not part of this review.
-
-## Would the tests catch a regression?
-
-Each fault was put into a scratch copy. Only the 69 tests that import the module directly ran there, without the CLI tests.
-
-| Fault | Tests that fail |
+| Finding | State |
 |---|---|
-| reverse video removed | 2 |
-| `TERMINAL` not applied | 8 |
-| chin shadow line removed | 8 |
-| upper half block back for two-colour cells | 19 |
-| top and bottom colours swapped | 3 |
-| chin corner one pixel off | 8 |
-| ear one pixel too wide | 8 |
-| wrong 256-colour index for the head | 1 |
+| Flaky `test_early_ctrl_c[0.05]`, fixed waits in the signal and real-tick tests | fixed: the tests wait for whole frames, so a slow Python start no longer matters. The checks are as strict as before. Ctrl-C before the first frame is no longer tested; that is acceptable, its result depends on Python's start-up |
+| Design did not name the lost shell lines after a half-read frame | fixed: one sentence in section 4 |
 
-Drawing `TERMINAL` before the face instead of after it fails nothing. That is correct: the two do not overlap, so the pixels are the same.
+`test_t27_acceptance.py`: 11 passed in 6.6 s.
 
-Not checked: how it looks in a real terminal. That is the owner's last look (T26b).
+## Findings of the first review
+
+| Finding | State |
+|---|---|
+| 1. Erase after Ctrl-Z deletes the shell's lines | fixed: `bg`, `fg` in a narrow window, and `fg` with a quick Ctrl-C keep them in zsh and bash |
+| 2. Cursor stays hidden after Ctrl-C in a half-read frame | fixed: visible in 4 of 4 (20, 100, 300, 600 bytes read) |
+| 3. Debug traceback erased | fixed, with a test |
+| 4. First-frame window | documented in design section 4 |
+| 5. Tests loop forever instead of failing | fixed: the "8 rows allowed" fault now fails |
+| 6. `put_beside` | folded back into `beside` |
+| 7. T27a note | updated |
+| Tester: second Ctrl-C cuts off the status | fixed, see below |
+
+## Second review: the Ctrl-C handler (`cli.py:355-360`)
+
+| Check | Result |
+|---|---|
+| Three SIGINT in a row, 40 runs each on Python 3.14 and 3.9.6 | always exit 0, full status, no error text |
+| Two Ctrl-C 1 to 100 ms apart, 36 runs | always exit 0, no traceback; an old frame stayed above the status in 2 (design section 4) |
+| Scope | installed only for `--animate` on a terminal; the process ends right after the status, so nothing else sees it. Plain `goblin status` and the prompt are unchanged |
+| Animation does not start (`color = false`, too small) | by reading: the first Ctrl-C ends the command with exit 0, as before |
+| Output blocked (terminal not reading, or Ctrl-S), then Ctrl-C twice | ends with exit 0 at once: Ctrl-C empties the queue and resumes output. If the status itself ever blocked, Ctrl-\ or SIGTERM still work |
+
+## Second review: new tests
+
+| Fault in a scratch copy | Caught |
+|---|---|
+| erase also after Ctrl-Z | 3 fail (one pure, zsh, bash) |
+| no "show" in the erase | 2 fail |
+| second Ctrl-C not ignored | 1 fails |
+| 8 rows allowed | 2 fail, no hang |
+
+- The `bg` test waits for text and compares with the screen model; it found the fault in both shells. Nothing in it is macOS-only.
+- The half-read-frame test should not be flaky on Linux (by reading). Linux may keep more of the unread output, so there it may pass without the fix; macOS catches it.
+- `test_animate.py`, `test_status_animate.py`, `test_sprites.py`: 98 passed in 11 s. `test_status_animate.py` with 24 busy processes: 2 of 2 runs passed.
+
+Privacy: diff and commit author/message have no names, emails or local paths.
+
+Not checked: Linux, a real terminal by eye (T27b), tmux and screen, the full suite.
+
+APPROVED
