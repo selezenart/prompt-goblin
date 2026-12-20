@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from pathlib import Path
 
@@ -112,8 +113,16 @@ class _Out:
         return self._fd
 
 
-def test_beside_none_without_colour_or_encoding_or_terminal():
+def test_beside_none_without_colour_or_encoding_or_terminal(monkeypatch):
     head = ["mood      ok (age 0)", "counters  commands=0 fails=0 commits=0 pets=0"]
+
+    def wide(fd):
+        if fd < 0:
+            raise OSError("not a terminal")
+        return os.terminal_size((200, 40))
+
+    monkeypatch.setattr(sprites.os, "get_terminal_size", wide)
+    assert len(sprites.beside("ok", head, _Out("utf-8"), {"TERM": "xterm-256color"})) == 8
     assert sprites.beside("ok", head, _Out("utf-8"), {"TERM": "dumb"}) is None
     assert sprites.beside("ok", head, _Out("latin-1"), {"TERM": "xterm-256color"}) is None
     assert sprites.beside("ok", head, _Out("utf-8", fd=-1), {"TERM": "xterm-256color"}) is None

@@ -155,6 +155,32 @@ def test_status_creates_nothing(env, tmp_path):
         assert not (tmp_path / name).exists(), name
 
 
+def _emoji_event(tmp_path):
+    ev = {"v": 1, "source": "prompt-goblin", "ts": "2026-12-20T10:00:00+01:00", "event": "command",
+          "data": {"name": "git commit -m \U0001F600 caf\u00e9", "exit_code": 0, "duration_ms": 5}}
+    (tmp_path / "events.jsonl").write_text(json.dumps(ev) + "\n", encoding="utf-8")
+
+
+# PYTHONIOENCODING needs no installed locale, so these two also run on Linux CI.
+def test_latin1_stdout_in_a_terminal_gives_text_face_and_prints_the_emoji_event(env, tmp_path):
+    env["PYTHONIOENCODING"] = "latin-1"
+    _emoji_event(tmp_path)
+    out = pty(env, encoding="latin-1")
+    assert not is_sprite(out) and rows_of(out)[0] == "mood      ok (age 0)  " + FACE_OK
+    assert "last events (1):" in out and "git commit -m ? caf\u00e9" in out
+
+
+def test_latin1_pipe_prints_the_emoji_event_without_a_face(env, tmp_path):
+    env["PYTHONIOENCODING"] = "latin-1"
+    _emoji_event(tmp_path)
+    e = {k: v for k, v in env.items() if k != "_cwd"}
+    r = subprocess.run([str(REAL), "status"], env=e, cwd=env["_cwd"], capture_output=True,
+                       stdin=subprocess.DEVNULL, timeout=60)
+    out = r.stdout.decode("latin-1")
+    assert r.returncode == 0 and r.stderr == b""
+    assert out.startswith("mood      ok (age 0)\n") and "git commit -m ? caf\u00e9" in out
+
+
 LATIN1 = "en_SG.ISO8859-1"
 
 
@@ -171,9 +197,7 @@ def test_latin1_locale_gives_text_face_and_emoji_event_still_prints(env, tmp_pat
     env["LC_ALL"] = LATIN1
     out = pty(env, encoding="latin-1")
     assert not is_sprite(out) and rows_of(out)[0].endswith(FACE_OK)
-    ev = {"v": 1, "source": "prompt-goblin", "ts": "2026-12-20T10:00:00+01:00", "event": "command",
-          "data": {"name": "git commit -m \U0001F600 caf\u00e9", "exit_code": 0, "duration_ms": 5}}
-    (tmp_path / "events.jsonl").write_text(json.dumps(ev) + "\n", encoding="utf-8")
+    _emoji_event(tmp_path)
     out = pty(env, encoding="latin-1")
     assert "last events (1):" in out and "?" in out and "caf" in out
     assert re.search(r"^mood\s+ok", out, re.M)
