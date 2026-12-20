@@ -1,5 +1,5 @@
 # prompt-goblin bash hook (core). `goblin init bash` prepends __GOBLIN_IDLE_S,
-# __GOBLIN_PLACEMENT and __GOBLIN_GREET, then the (guarded) vendored bash-preexec, then this text.
+# __GOBLIN_PLACEMENT, __GOBLIN_GREET and __GOBLIN_REDRAW, then the (guarded) vendored bash-preexec, then this text.
 # Defines nothing unless interactive, `goblin` is on PATH and bash-preexec is loaded.
 # The body is one `if`, never a top-level `return`: this text is eval'ed from
 # .bashrc, where `return` would abort the user's whole rc file.
@@ -9,7 +9,7 @@ if [[ $- == *i* ]] && command -v goblin >/dev/null 2>&1 \
 __goblin_loaded=1
 export GOBLIN_HOOK=1 GOBLIN_HOOK_SHELL=bash GOBLIN_SEGMENT_PLAIN= GOBLIN_LIVE_SLEEP=off:bash
 GOBLIN_SEGMENT=; __goblin_ran=; __goblin_started=; __goblin_prev=; __goblin_last=$SECONDS
-__goblin_w1=; __goblin_w2=; __goblin_rmrf=; __goblin_t0=0; __goblin_idle=0; __goblin_r=
+__goblin_w1=; __goblin_w2=; __goblin_rmrf=; __goblin_t0=0; __goblin_idle=0; __goblin_r=; __goblin_mood=; __goblin_shown=
 # This shell's terminal device, looked up once at load (never per prompt). Only a /dev path is kept.
 __goblin_tty=$(command tty 2>/dev/null) || __goblin_tty=
 [[ $__goblin_tty == /dev/* ]] || __goblin_tty=
@@ -61,9 +61,11 @@ __goblin_split() {                     # $1 = typed line; first line only; no su
   [[ -n $r && -n $f ]] && __goblin_rmrf=1
   return 0
 }
-__goblin_set() {
-  GOBLIN_SEGMENT=${1%%$'\n'*}; GOBLIN_SEGMENT_PLAIN=${1#*$'\n'}
-  [[ $1 == *$'\n'* ]] || GOBLIN_SEGMENT_PLAIN=
+__goblin_set() {                       # line 1 segment, line 2 plain, optional line 3 stored mood (--mood-line)
+  local rest=${1#*$'\n'}; [[ $1 == *$'\n'* ]] || rest=
+  GOBLIN_SEGMENT=${1%%$'\n'*}; __goblin_mood=
+  if [[ $rest == *$'\n'* ]]; then __goblin_mood=${rest#*$'\n'}; rest=${rest%%$'\n'*}; fi
+  GOBLIN_SEGMENT_PLAIN=$rest
 }
 __goblin_preexec() {
   local line=$1
@@ -94,7 +96,8 @@ __goblin_precmd() {
   local ec=$?                                            # FIRST statement
   if [[ -z $__goblin_ran ]]; then                        # empty Enter (or first prompt)
     if [[ -z $__goblin_started ]]; then __goblin_started=1
-      __goblin_set "$(command goblin prompt --shell=bash --no-cmd </dev/null 2>/dev/null)"
+      __goblin_set "$(command goblin prompt --shell=bash --no-cmd ${__GOBLIN_REDRAW:+--mood-line} </dev/null 2>/dev/null)"
+      __goblin_shown=$__goblin_mood                      # seed: the first prompt never draws
     fi
     __goblin_last=$SECONDS; __goblin_apply; return $ec; fi
   __goblin_now_ms; local ms=$(( __goblin_r - __goblin_t0 ))
@@ -102,7 +105,11 @@ __goblin_precmd() {
   ( command goblin record --exit=$ec "--w1=$__goblin_w1" "--w2=$__goblin_w2" --duration=$ms "--tty=$__goblin_tty" \
       </dev/null >/dev/null 2>&1 & )                     # subshell: no job-control message
   __goblin_set "$(command goblin prompt --shell=bash --exit=$ec "--w1=$__goblin_w1" \
-      "--w2=$__goblin_w2" ${__goblin_rmrf:+--rmrf} --idle-s=$__goblin_idle "--tty=$__goblin_tty" </dev/null 2>/dev/null)"
+      "--w2=$__goblin_w2" ${__goblin_rmrf:+--rmrf} --idle-s=$__goblin_idle "--tty=$__goblin_tty" ${__GOBLIN_REDRAW:+--mood-line} </dev/null 2>/dev/null)"
+  if [[ -n ${__GOBLIN_REDRAW-} && -n ${__goblin_mood-} && $__goblin_mood != "${__goblin_shown-}" ]]; then
+    __goblin_shown=$__goblin_mood
+    if [[ -t 1 ]]; then command goblin status --brief </dev/null 2>/dev/null || :; fi
+  fi
   __goblin_ran=; __goblin_last=$SECONDS; __goblin_apply
   return $ec
 }
@@ -120,5 +127,5 @@ if [[ $(type -t __bp_interactive_mode) == function ]]; then
 fi
 __goblin_baseline
 # Greeting (design-t28): once per terminal, at init time; never in precmd. Off unless `greet = true`.
-if [[ -n ${__GOBLIN_GREET-} && -t 1 && -n $__goblin_tty && ${GOBLIN_GREETED_TTY-} != "$__goblin_tty" ]]; then export GOBLIN_GREETED_TTY=$__goblin_tty; command goblin status --brief </dev/null 2>/dev/null || :; fi
+if [[ -n ${__GOBLIN_GREET-} && -t 1 && -n $__goblin_tty && ${GOBLIN_GREETED_TTY-} != "$__goblin_tty" ]]; then export GOBLIN_GREETED_TTY=$__goblin_tty; command goblin status --brief --wake </dev/null 2>/dev/null || :; fi
 fi

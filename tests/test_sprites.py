@@ -79,8 +79,8 @@ def test_every_colour_is_in_the_table():
 
 def test_only_sleepy_has_pixels_in_the_top_row():
     for mood in sprites.FACES:
-        top = CSI.sub("", sprites.rows(mood, 256)[0]).strip()
-        assert bool(top) == (mood == "sleepy"), mood
+        raw = sprites.rows(mood, 256)[0]          # T29: the z is whole cells, a background colour (146), no glyph
+        assert bool(CSI.sub("", raw).strip() or "48;5;146" in raw) == (mood == "sleepy"), mood
 
 
 def test_cell_rules():

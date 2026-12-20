@@ -6,7 +6,7 @@ import os
 import sys
 
 _FLAGS_WITH_VALUE = ("shell", "exit", "w1", "w2", "idle-s", "duration", "tty")
-_BOOL_FLAGS = ("rmrf", "no-cmd")
+_BOOL_FLAGS = ("rmrf", "no-cmd", "mood-line")
 
 
 def parse_prompt_args(argv: list) -> dict:
@@ -118,6 +118,8 @@ def cmd_prompt(opts: dict) -> None:
     seg = faces.render(display, r.badge, shell, color)
     plain = faces.render_plain(display, r.badge)
     out = seg + "\n" + plain
+    if opts.get("mood-line"):
+        out += "\n" + r.mood
     if real:
         try:
             c = st["counters"]
@@ -161,7 +163,9 @@ def cmd_init(shell: str) -> None:
     cfg = _refreshed_config(state)
     idle = _idle_seconds(cfg)
     greet = "1" if cfg.get("greet") is True else ""
-    parts = ["__GOBLIN_IDLE_S=%d\n__GOBLIN_PLACEMENT=${GOBLIN_PLACEMENT:-default}\n__GOBLIN_GREET=%s\n" % (idle, greet)]
+    redraw = "1" if cfg.get("redraw") is True else ""
+    parts = ["__GOBLIN_IDLE_S=%d\n__GOBLIN_PLACEMENT=${GOBLIN_PLACEMENT:-default}\n__GOBLIN_GREET=%s\n"
+             "__GOBLIN_REDRAW=%s\n" % (idle, greet, redraw)]
     hooks = os.path.join(os.path.dirname(os.path.abspath(__file__)), "hooks")
     def _read(name: str) -> str:
         path = os.path.join(hooks, name)
@@ -374,9 +378,25 @@ def _play_animation() -> None:
         _debug()
 
 
-def cmd_status(animate: bool = False, brief: bool = False) -> None:
+def _load_for_wake():
+    """The state if its mood is not fresh (not ok/age 0), else None."""
+    from . import state
+
+    st = state.load_state()
+    return st if (st["mood"] != "ok" or st["mood_age"] != 0) else None
+
+
+def cmd_status(animate: bool = False, brief: bool = False, wake: bool = False) -> None:
     """Mood, counters, last 5 events as stored, and the file paths. Read-only; never raises.
-    `brief`: only the first two lines (with the goblin), for the greeting of a new terminal."""
+    `brief`: only the first two lines (with the goblin), for the greeting of a new terminal.
+    `wake` (with `brief`): first make the stored mood fresh (ok, age 0) if it is not; counters stay."""
+    if wake and brief:
+        try:
+            st = _load_for_wake()
+            if st is not None:
+                _force_and_save("ok", 0)
+        except Exception:
+            _debug()
     if animate:
         _play_animation()
     try:
@@ -791,12 +811,13 @@ def _dispatch_other(argv: list) -> None:
         if name == "status":
             sp.add_argument("--animate", action="store_true")
             sp.add_argument("--brief", action="store_true")
+            sp.add_argument("--wake", action="store_true")
     ns = p.parse_args(argv)
     table = {"pet": cmd_pet, "feed": cmd_feed,
              "sleep": cmd_sleep, "status": cmd_status, "doctor": cmd_doctor}
     fn = table.get(ns.cmd)
     if fn is cmd_status:
-        cmd_status(ns.animate, ns.brief)
+        cmd_status(ns.animate, ns.brief, ns.wake)
     elif fn:
         fn()
 

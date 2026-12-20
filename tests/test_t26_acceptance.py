@@ -54,6 +54,11 @@ def _terminal_grid(mood):
     grid[2][3:13] = ["#a6e25b"] + ["#c6f04a"] * 8 + ["#a6e25b"]
     grid[5][0] = grid[5][15] = None
     grid[13][4:12] = ["#6aa33a"] * 8
+    if mood == "sleepy":                      # T29 (design-t29 section 1.5): the z is two whole-cell steps
+        for y, xs in ((0, (13, 14)), (1, (13, 14)), (2, (14, 15)), (3, (14, 15))):
+            grid[y][13:16] = [None] * 3
+            for x in xs:
+                grid[y][x] = "#b9a9c6"
     return grid
 
 

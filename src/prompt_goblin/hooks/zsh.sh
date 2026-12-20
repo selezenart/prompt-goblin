@@ -1,5 +1,5 @@
 # prompt-goblin zsh hook (core). `goblin init zsh` prepends __GOBLIN_IDLE_S,
-# __GOBLIN_PLACEMENT and __GOBLIN_GREET before this text. Defines nothing unless interactive and
+# __GOBLIN_PLACEMENT, __GOBLIN_GREET and __GOBLIN_REDRAW before this text. Defines nothing unless interactive and
 # `goblin` is on PATH. Never runs setopt/unsetopt.
 # The body is one `if`, never a top-level `return`: this text is eval'ed from
 # .zshrc, where `return` would abort the user's whole rc file.
@@ -11,6 +11,7 @@ if [[ -n ${__goblin_prev-} ]]; then RPROMPT=${RPROMPT/"$__goblin_prev"/}; fi
 export GOBLIN_HOOK=1 GOBLIN_HOOK_SHELL=zsh GOBLIN_SEGMENT_PLAIN=
 typeset -g GOBLIN_SEGMENT= __goblin_ran= __goblin_started= __goblin_w1= __goblin_w2= __goblin_rmrf=
 typeset -g __goblin_t0= __goblin_idle=0 __goblin_last=$EPOCHSECONDS __goblin_prev= __goblin_asleep=
+typeset -g __goblin_mood= __goblin_shown=
 
 __goblin_split() {                     # $1 = typed line; no subprocess
   emulate -L zsh
@@ -38,7 +39,13 @@ __goblin_split() {                     # $1 = typed line; no subprocess
   [[ -n $r && -n $f ]] && __goblin_rmrf=1
   return 0
 }
-__goblin_set() { emulate -L zsh; GOBLIN_SEGMENT=${1%%$'\n'*}; GOBLIN_SEGMENT_PLAIN=${1#*$'\n'}; [[ $1 == *$'\n'* ]] || GOBLIN_SEGMENT_PLAIN=; }
+__goblin_set() {                       # line 1 segment, line 2 plain, optional line 3 stored mood (--mood-line)
+  emulate -L zsh
+  local rest=${1#*$'\n'}; [[ $1 == *$'\n'* ]] || rest=
+  GOBLIN_SEGMENT=${1%%$'\n'*}; __goblin_mood=
+  if [[ $rest == *$'\n'* ]]; then __goblin_mood=${rest#*$'\n'}; rest=${rest%%$'\n'*}; fi
+  GOBLIN_SEGMENT_PLAIN=$rest
+}
 __goblin_known() {                     # is $1 a command/alias/function/builtin/reserved word? no fork
   emulate -L zsh
   [[ -n $1 ]] || return 1
@@ -59,7 +66,8 @@ __goblin_precmd() {
   emulate -L zsh
   if [[ -z $__goblin_ran ]]; then                        # empty Enter (or first prompt)
     if [[ -z $__goblin_started ]]; then __goblin_started=1
-      __goblin_set "$(command goblin prompt --shell=zsh --no-cmd </dev/null 2>/dev/null)"
+      __goblin_set "$(command goblin prompt --shell=zsh --no-cmd ${__GOBLIN_REDRAW:+--mood-line} </dev/null 2>/dev/null)"
+      __goblin_shown=$__goblin_mood                      # seed: the first prompt never draws
       __goblin_last=$EPOCHSECONDS; fi
     [[ -n $__goblin_asleep ]] || __goblin_last=$EPOCHSECONDS   # a visibly asleep goblin keeps its idle clock (snort on next command)
     __goblin_apply; return $ec; fi
@@ -68,7 +76,11 @@ __goblin_precmd() {
   command goblin record --exit=$ec "--w1=$__goblin_w1" "--w2=$__goblin_w2" --duration=$ms "--tty=$TTY" \
       </dev/null >/dev/null 2>&1 &!
   __goblin_set "$(command goblin prompt --shell=zsh --exit=$ec "--w1=$__goblin_w1" \
-      "--w2=$__goblin_w2" ${__goblin_rmrf:+--rmrf} --idle-s=$__goblin_idle "--tty=$TTY" </dev/null 2>/dev/null)"
+      "--w2=$__goblin_w2" ${__goblin_rmrf:+--rmrf} --idle-s=$__goblin_idle "--tty=$TTY" ${__GOBLIN_REDRAW:+--mood-line} </dev/null 2>/dev/null)"
+  if [[ -n ${__GOBLIN_REDRAW-} && -n ${__goblin_mood-} && $__goblin_mood != "${__goblin_shown-}" ]]; then
+    __goblin_shown=$__goblin_mood
+    if [[ -t 1 ]]; then command goblin status --brief </dev/null 2>/dev/null || :; fi
+  fi
   __goblin_ran= __goblin_asleep=; __goblin_last=$EPOCHSECONDS; __goblin_apply
   return $ec
 }
@@ -152,5 +164,5 @@ if [[ -z $__goblin_why ]]; then
   }
 fi
 # Greeting (design-t28): once per terminal, at init time; never in precmd. Off unless `greet = true`.
-if [[ -n ${__GOBLIN_GREET-} && -t 1 && -n $TTY && ${GOBLIN_GREETED_TTY-} != "$TTY" ]]; then export GOBLIN_GREETED_TTY=$TTY; command goblin status --brief </dev/null 2>/dev/null || :; fi
+if [[ -n ${__GOBLIN_GREET-} && -t 1 && -n $TTY && ${GOBLIN_GREETED_TTY-} != "$TTY" ]]; then export GOBLIN_GREETED_TTY=$TTY; command goblin status --brief --wake </dev/null 2>/dev/null || :; fi
 fi

@@ -210,7 +210,8 @@ def test_init_header_line(tmp_path, shell, greet, value):
     assert out[0].startswith("__GOBLIN_IDLE_S=")
     assert out[1] == "__GOBLIN_PLACEMENT=${GOBLIN_PLACEMENT:-default}"
     assert out[2] == "__GOBLIN_GREET=" + value
-    assert not out[3].startswith("__GOBLIN_")
+    assert out[3] == "__GOBLIN_REDRAW="                         # T29: the fourth header line
+    assert not out[4].startswith("__GOBLIN_")
 
 
 def test_init_differs_only_by_the_greet_line_when_off(tmp_path):

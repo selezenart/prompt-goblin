@@ -41,6 +41,8 @@ By default the goblin shows in `RPROMPT` (zsh) or as a prefix of `PS1` (bash). T
 
 To see the goblin once when a terminal opens, set `greet = true` in the config file (see Configuration). It shows in each new window, tab, tmux pane or IDE terminal, never again in the same terminal (not after `source ~/.zshrc`, `exec zsh` or a nested shell) and never above later prompts. It costs about 35 ms at start-up. With powerlevel10k's instant prompt, leave it off: p10k warns about output during start-up.
 
+To see the pixel goblin again whenever its mood changes, set `redraw = true`. The goblin and its two lines are drawn once above the next prompt after a command that changed the stored mood (a failed command, a commit, `goblin pet`), not above every prompt, and never in the first prompt of a terminal. With `greet = true` a new terminal also wakes the goblin with a fresh `ok` mood (counters stay). A prompt where the mood changed takes about 35 ms longer; all other prompts cost one string compare.
+
 ## Using it with a prompt framework
 
 If your theme rebuilds the prompt on every draw, turn the default placement off and put the goblin in yourself. Set this before the `eval`:
@@ -124,6 +126,7 @@ File: `${XDG_CONFIG_HOME:-~/.config}/prompt-goblin/config.toml`. Changes take ef
     events = true            # set false to stop writing the shared log
     color = true
     greet = false            # true: the goblin and its two lines once above the first prompt of a new terminal
+    redraw = false           # true: draw the pixel goblin again above the prompt when its mood changes
     show_exit_badge = true
     garden_glance = true     # false: no log tail read, no window lookups
     plant_side = "right"     # "left" or "right": where the goblin looks when the window position is unknown

@@ -7,6 +7,7 @@ fi
 case "$1" in
   prompt)
     printf '%s\n%s' "${STUB_SEGMENT:-[G:ok]}" "${STUB_PLAIN:-(o_o)}"
+    case " $* " in *" --mood-line "*) printf '\n%s' "${STUB_MOOD:-ok}" ;; esac
     ;;
 esac
 exit 0
