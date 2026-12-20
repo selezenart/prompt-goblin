@@ -55,10 +55,15 @@ def test_each_sprite_is_8_rows_of_16_cells_and_ends_reset(mood, level):
 
 
 @pytest.mark.parametrize("mood", ["ok", "happy", "sad", "panic", "sleepy", "love"])
-def test_the_body_has_no_cell_with_only_a_top_pixel(mood):
-    # such a cell shows a thin line of its colour under it in macOS Terminal; only the sleepy "z" keeps them
-    for r, row in enumerate(sprites.rows(mood, 256)):
-        assert "\x1b[0;7;" not in row or (mood == "sleepy" and r < 2), (mood, r)
+def test_outline_and_chin_need_no_half_blocks(mood):
+    # a half block can leave a thin line at the bottom of its cell; only the face and the sleepy "z" use them
+    grid = sprites._grid(mood)
+    for r in range(8):
+        for x in range(16):
+            top, bot = grid[2 * r][x], grid[2 * r + 1][x]
+            z = mood == "sleepy" and r < 2 and x >= 13
+            face = 2 <= r <= 5 and 4 <= x <= 11 and top and bot
+            assert top == bot or z or face, (mood, r, x)
 
 
 def test_unknown_mood_draws_ok():
@@ -79,9 +84,9 @@ def test_only_sleepy_has_pixels_in_the_top_row():
 
 
 def test_cell_rules():
-    # ok at level 24: row 1 (pixel rows 2,3) has the top band (#c6f04a) below blank -> lower half block
-    r1 = sprites.rows("ok", 24)[1]
-    assert "\u2584" in r1 and "48;2" not in r1
+    # ok at level 24: row 5 (pixel rows 10,11) has the mouth over the head: half block, both colours set
+    r5 = sprites.rows("ok", 24)[5]
+    assert "38;2;166;226;91;48;2;27;20;36m\u2584\u2584" in r5
     # head rows with equal colours top and bottom are spaces with a background, no half block
     r2 = sprites.rows("ok", 24)[2]
     assert " " in CSI.sub("", r2) and "48;2;166;226;91" in r2

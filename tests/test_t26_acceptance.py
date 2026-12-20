@@ -44,12 +44,16 @@ def _js_grid(mood):
 
 
 def _terminal_grid(mood):
-    """sprites.js plus the only allowed differences (design-t26 section 4): longer ears, no chin corners."""
+    """sprites.js plus the only allowed differences (design-t26 section 4)."""
     grid = _js_grid(mood)
     for x in (0, 1, 2, 13, 14, 15):
         assert grid[7][x] is None
         grid[7][x] = "#8fd14f"
     grid[12][3] = grid[12][12] = None
+    assert grid[2][3:13] == [None] * 10
+    grid[2][3:13] = ["#a6e25b"] + ["#c6f04a"] * 8 + ["#a6e25b"]
+    grid[5][0] = grid[5][15] = None
+    grid[13][4:12] = ["#6aa33a"] * 8
     return grid
 
 

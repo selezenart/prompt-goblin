@@ -4,8 +4,8 @@ The rects are the same as the demo's sprites.js (tests/data/sprites.js is a copy
 Two pixels, top and bottom, make one cell: a lower half block, or a space with a background.
 The upper half block is never used: with line spacing above 1.0 (macOS Terminal) it starts below the top
 of the cell and the background shows as a dark line. Cell backgrounds have no such gap.
-The lower half block can also end a hair above the bottom of its cell, so a cell with only a top pixel
-shows a thin line of its colour there. TERMINAL changes the body so that it has no such cells.
+The lower half block can also end a hair above the bottom of its cell, and the cell background shows there
+as a thin line. TERMINAL changes the outline and the chin so that they need no half blocks.
 """
 from __future__ import annotations
 
@@ -37,11 +37,15 @@ FACES = {
               (13, 9, 1, 1, MUTE), (14, 8, 1, 1, MUTE)),
 }
 
-# The only differences from sprites.js, as (x, y, w, h, colour or None for empty), drawn last: the ears end
-# one pixel lower and the chin loses its two corners.
+# The only differences from sprites.js, as (x, y, w, h, colour or None for empty), drawn last: the head
+# is one pixel taller (a thicker bright strip), the ears start and end one pixel lower, the chin loses its two
+# corners, and its shadow is two pixels thick.
 TERMINAL = (
+    (3, 2, 10, 1, "#a6e25b"), (4, 2, 8, 1, "#c6f04a"),
+    (0, 5, 1, 1, None), (15, 5, 1, 1, None),
     (0, 7, 3, 1, "#8fd14f"), (13, 7, 3, 1, "#8fd14f"),
     (3, 12, 1, 1, None), (12, 12, 1, 1, None),
+    (4, 13, 8, 1, "#6aa33a"),
 )
 
 XTERM = {
