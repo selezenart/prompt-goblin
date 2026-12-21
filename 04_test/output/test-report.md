@@ -1,25 +1,30 @@
-# Test report: T29a (build/round-19, redraw on mood change, wake, whole-cell "z")
+# Test report: T31a (round 20, `build/round-20`)
 
-Verdict: **PASS** (no bugs found)
+Verdict: **PASS** (no bugs found). Checked with the real `.venv/bin/goblin` in real zsh (pty, isolated HOME/ZDOTDIR/XDG_*/events file, `greet = true`, `redraw = true`) and a screen model with scrollback. The full suite was not run (another run was going on). New file: `tests/test_t31_acceptance.py` (16 tests, 16 passed, about 60 s; run alone with `.venv/bin/python -m pytest tests/test_t31_acceptance.py`). No production code or other tests touched. After the runs: no ticker or zsh child left.
 
-Method: real `.venv/bin/goblin`; real zsh (/bin/zsh) and bash 3.2.57 (/bin/bash, the only bash on this machine; PATH bash is the same file); pexpect ptys; `greet = true`, `redraw = true`, `set -u` and `set -e` in the rc file during init; HOME, ZDOTDIR, XDG_*, USELESS_FRIENDS_EVENTS isolated in temp dirs. New tests: `tests/test_t29_acceptance.py` (13 tests, 13 passed, about 9.5 s alone). The full suite was not run (owner/other run in progress). Existing `tests/test_t29_redraw.py` was read, not edited.
-
-| # | Item | Test / evidence | Result |
+| # | Item | Result | Evidence |
 |---|---|---|---|
-| 1 | Realistic session in zsh and bash: `false`, `false`, `true` x3, `goblin pet`, `goblin feed`, `goblin sleep`, `git commit` in a temp repo, empty Enter, Ctrl-C | `test_realistic_session_each_picture_has_the_stored_mood[zsh/bash]`: pictures per step = sad, -, -, -, ok, love, - (feed: love to love, mood unchanged), sleepy, love, -, - = 6 pictures; never two for one prompt; each picture's mood equals `state.json` mood at that moment; greeting drew one `ok` | pass |
-| 2 | Two terminals: wake in one, what the other draws | `test_wake_in_a_new_terminal_makes_the_others_draw_ok_once`: A fails (sad); C opens with greet, wakes to ok; A's next command draws `ok` once and then nothing; B (showed ok) draws nothing | pass |
-| 3 | New terminal after stored `sad` greets `ok`, writes one `mood` event | `test_new_terminal_after_sad_writes_one_mood_event...`: one picture `ok`; new events = exactly `[mood {mood: ok}]` | pass |
-| 4 | `--wake` on ok/0 leaves `state.json` bytes and mtime unchanged | pty greeting in a new terminal with ok/0: bytes, mtime_ns, event count equal (plus subprocess version already in test_t29_redraw) | pass |
-| 5 | Redraw off: prompt output and stub log as before | Manual: stub log with redraw off is only `prompt --shell=X --no-cmd`, then `record ...`, `prompt --shell=X --exit=.. --w1=.. --w2= --idle-s=0 --tty=..`; no `--mood-line`, no `status`. Also test_t29_redraw `test_redraw_off_*`, `test_real_redraw_off_draws_nothing` | pass |
-| 6 | Narrow window (20 cols) and NO_COLOR fallbacks | `test_fallbacks_draw_one_text_picture_without_cells[zsh/bash narrow, zsh no_color]`: one text picture `mood ... sad`, no half block, none on the second `false`. NO_COLOR in bash not run (same code path, trimmed for time) | pass |
-| 7 | New "z": decode the sleepy sprite | `test_decoded_sleepy_z_has_only_whole_cells[256 colours, truecolor]`: parsed real `status --brief` output; no U+2584 and no reverse-video cell in cell rows 0-3, x13-15; coloured cells in rows 0-1 are exactly (0,13),(0,14),(1,14),(1,15) | pass |
-| 8 | `goblin status --animate` in sleepy | `test_animate_still_works_in_sleepy`: first frame shows, Ctrl-C, exit 0, cursor shown again, no traceback | pass |
-| 9 | Python 3.9.6 (/usr/bin/python3, PYTHONPATH=src, no bytecode, no installs) | `test_python39_prompt_mood_line_and_status_wake`: `cli.main(['prompt','--shell=zsh','--no-cmd','--mood-line'])` rc 0, empty stderr, third line `sad`; `cli.main(['status','--brief','--wake'])` rc 0, `mood      ok`, stored mood ok | pass |
-| 10 | Per-prompt cost, redraw on and mood unchanged vs off (median of 20 `true`, pty round trip, 3 rounds each) | zsh off 51/53/53 ms, on 51/53/52 ms; bash off 55/59/55 ms, on 54/54/54 ms. Differences are 0-1 ms | pass |
-| 11 | Children reaped, nothing left running | each test ends with `leftovers(tmp) == []` (pgrep on the temp dir) or `close(force=True)` in finally; none found | pass |
+| 1 | Six moods move above the first prompt, own loop | pass | `test_each_mood_moves_above_the_first_prompt[ok,happy,love,sad,panic,sleepy]`: a goblin wrapper drops `--wake` so the stored mood shows; header says the mood, two redraws arrive per loop. Note: the screen model ignores colour, sad/sleepy steps differ in colour only, so redraw volume is counted, not shapes. A normal greeting is always `ok` (wake). |
+| 2 | Long command typed while it moves (150 chars, wraps) | pass | `test_long_command_...`: line on screen intact before Enter, `${#x}` prints 150, ticker gone |
+| 3 | After Enter one still goblin on screen and in scrollback | pass | same test, `seq 1 60` pushes it into scrollback: exactly one `mood` picture in scrollback+screen |
+| 4 | Ctrl-C, empty Enter, resize | pass | `test_real_ctrl_c_empty_enter_and_resize_leave_no_ticker`: ticker gone, one picture, next command runs |
+| 5 | Deadline (`idle_minutes = 0.05`) | pass | ad hoc: ticker gone after 2.8 s, one picture, no kids, next command fine |
+| 6 | SIGHUP to the shell | pass | `test_sighup_to_the_shell_leaves_nothing`: ticker pid gone, shell exits |
+| 7 | `ps`: no ticker or zsh child in any case | pass | tests check ticker pid and `pgrep -P`; final `ps` scan clean |
+| 8 | Tab list, Ctrl-R while it moves | pass | ad hoc, real goblin, 3.5 s of frames: list and `i-search` stay, line intact, one picture |
+| 9 | Two-line `PROMPT` + RPROMPT | pass | `test_real_two_line_prompt_...`: goblin above `top-line`, typed line keeps RPROMPT, one picture |
+| 10 | Theme precmd rewriting PROMPT each prompt | pass | prompt stays `NEW> `, no goblin movement; ticker ends at its next step (up to 2.8 s, by design), not at once |
+| 11 | `source` rc and `exec zsh` while it moves | pass | `test_real_source_and_exec_while_it_moves`: no second ticker, command runs |
+| 12 | `greet = false` | pass | `test_greet_off_...`: no greeting, no child |
+| 13 | `NO_COLOR` or 30 columns: still greeting | pass | `test_no_color_or_narrow_...`: `mood` text shown, no ticker, no frame |
+| 14 | bash: greeting as before | pass | `test_bash_still_greets_once_...` (real bash pty): one greeting, no child |
+| 15 | Python 3.9.6, `cli.main([... '--live' ...])` | pass | `test_python39_live_renders_when_available` (`-I`, PYTHONPATH=src, no bytecode): exit 0, output starts `pglive` |
+| 16 | CPU over 20 s idle | pass | shell plus ticker: 0.01 s CPU in 20 s (0.0 %) |
 
-Noise: round-to-round spread of the median is 2-5 ms; single prompts reach 60-110 ms now and then (max column), so a difference under about 3 ms is not measurable here. The harness is slow (a prompt round trip is about 50 ms with `goblin prompt` and `goblin record`), so only the redraw-vs-off difference means anything.
+## Observations (not bugs)
+- Right after a command's output appears, the shell may still have a short child from the prompt hook; tests wait about 1 s before asserting "no children".
+- A theme that rewrites PROMPT leaves the ticker alive until its next tick (<= 2.8 s), then it stops.
 
-Not checked: T29b look by eye; the full suite; a bash newer than 3.2; NO_COLOR in bash; Python 3.9 running the whole pty suite (only the two calls asked for).
-
-Bugs: none.
+## Not checked
+- macOS Terminal by eye (T31b), powerlevel10k, tmux, `prompt_subst` themes with `$(...)`.
+- Full suite.

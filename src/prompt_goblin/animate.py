@@ -39,11 +39,25 @@ def frame(mood: str, level: int, tick: int) -> tuple:
     return res[up:] + [" " * sprites.SIZE] * up, right
 
 
-def _block(rows: list, right: int, head: list) -> str:
+def _lines(rows: list, right: int, head: list) -> list:
     text = dict(zip(sprites.TEXT_ROWS, head))
-    return "".join(" " * right + row + CLEAR_EOL
-                   + (" " * (sprites.GAP - right) + text[i] if i in text else "") + "\n"
-                   for i, row in enumerate(rows))
+    return [" " * right + row + CLEAR_EOL + (" " * (sprites.GAP - right) + text[i] if i in text else "")
+            for i, row in enumerate(rows)]
+
+
+def _block(rows: list, right: int, head: list) -> str:
+    return "".join(line + "\n" for line in _lines(rows, right, head))
+
+
+def steps(mood: str, level: int, head: list) -> list:
+    """One loop of the mood's moves as [(hundredths of a second, 8 lines)]. Pure (design-t31)."""
+    loop = MOVES.get(mood, STILL)
+    out, tick = [], 0
+    for ticks, _face, _up, _right in loop:
+        rows, right = frame(mood, level, tick)
+        out.append((int(round(ticks * TICK * 100)), _lines(rows, right, head)))
+        tick += ticks
+    return out
 
 
 def _playable(head: list, out, env):

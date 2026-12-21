@@ -1,25 +1,51 @@
-# Review: Round 19, T29a (redraw on mood change, wake on a new terminal, whole-cell "z")
+# Review: Round 20, T31a, fix round 1 (the greeting goblin moves until the first command, zsh)
 
-Scope: `git diff 56388b5..HEAD` on `build/round-19` (one commit, 51e5757): `cli.py`, `state.py`, `sprites.py`, both hooks, `README.md`, `tests/stub_goblin.sh`, new `tests/test_t29_redraw.py`, and four edited old tests. Checked against `design-t29.md` (approved), the T29a entry in `tasks.md` and `02_build/output/T29a.md`.
+Scope: `git diff 231e9da..a48afcc` on `build/round-20` (fix round 1, one commit), read together with the first round (`ede4e60..2f8f8e9`, reviewed before). Files: `hooks/zsh.sh`, `tests/test_t31_live.py`, `tests/test_t29_redraw.py`, `design-t31.md` §2.1 and `02_build/output/T31a.md`.
 
-**Verdict: APPROVED (0 blocker, 0 should-fix, 3 nits).**
+How I checked: I re-ran my first-round probes and new ones in a scratch copy of `a48afcc` (zsh 5.9 in a pty). The probes used the test harness's isolated HOME, ZDOTDIR, XDG_* and USELESS_FRIENDS_EVENTS. The real repo was not changed.
 
-## Findings
+**Verdict: APPROVED (0 blocker, 0 should-fix, 2 nits).**
 
-1. **nit** `src/prompt_goblin/hooks/bash.sh:8-12, 109-112`: in bash, `source ~/.bashrc` does not run the core again, because the `__goblin_loaded` guard skips it. The baked header above the guard does run again, though. So if the owner sets `redraw = true` and then sources `.bashrc` in an open bash, `__GOBLIN_REDRAW` becomes `1` while `__goblin_shown` is still empty: the first prompt ran without `--mood-line`, so it seeded an empty value. The next real command then draws the picture even though the mood did not change. That is one extra picture, and only in this case (zsh loads everything again and seeds, so it is not affected). Suggestion: in the draw branch, treat an empty `__goblin_shown` as "seed only". If `${__goblin_shown-}` is empty, set it to `$__goblin_mood` and draw nothing. After a normal first prompt with redraw on, `__goblin_shown` is never empty, so nothing else changes.
-2. **nit** `src/prompt_goblin/cli.py:381-399`: the `cmd_status` docstring still starts with "Read-only", which is no longer true with `--wake`. Also, `_load_for_wake` returns the state only so the caller can test it for `None`. `_force_and_save` then loads it again, and the brief branch loads it a third time. Suggestion: make it `_needs_wake() -> bool` and say in the docstring that `--wake` may write state.
-3. **nit** `src/prompt_goblin/cli.py:390-393` with `_force_and_save` (`cli.py:280-298`): this concerns windows restored after a restart, which is the owner's main case. Several terminals greet at the same moment. Each one reads `sad`, writes `ok`/0 and appends its own `mood: ok` event, so the shared log gets N identical mood events. Like `pet`, the wake reads the state, changes it and writes all of it back. So a `goblin prompt` running at the same time in another terminal can lose one counter increment, or put back the old mood after the wake. `goblin record` never writes `state.json`, so it cannot race with the wake (it only appends events, as before). Nothing breaks, and the lost update is the same pattern `pet` already has. Suggestion: accept it and add one line about it to design-t29 §4. Or, to avoid the duplicate events, read the state again just before saving and skip the event when the mood is already `ok`.
+## Round 1 findings: status
+
+1. **blocker, fixed** (last widget lost).
+   - The handler is now a plain `zle -F $fd __goblin_ltick` handler (`zsh.sh:162`), so frame changes no longer touch `LASTWIDGET` or zle's "last command" state.
+   - My probes now pass with a frame change between the keys: Up with `up-line-or-beginning-search` goes on to `echo alpha-one`, and `yank-pop` cycles to `one`.
+   - Completion-skip: a `line-pre-redraw` hook (`__goblin_lpre`, `zsh.sh:110`) records `$LASTWIDGET`, and the handler skips frames after completion widgets.
+     - Menu select: the listing stays.
+     - After the menu choice is accepted and a key is typed, frames go on (probe).
+     - Bracketed paste across 30 ms frames: intact.
+   - New tests `test_up_line_or_beginning_search_survives_a_frame` and `test_yank_pop_survives_a_frame` cover it.
+2. **should-fix, fixed** (frozen goblin after an in-place PROMPT edit).
+   - `__goblin_lrestore` (`zsh.sh:111-121`) now also cuts our frame plus newline off the front of an edited PROMPT.
+   - The handler then stops and redraws only if PROMPT changed (`zsh.sh:95-99`). A full replacement still has no frame at the front, so it is left alone (existing tests green).
+   - My probe (`PROMPT=${PROMPT/PGMARK/QQMARK}`, then three commands): one picture, from before the edit, and no goblin above later prompts.
+   - New test `test_edited_prompt_does_not_leave_a_frozen_goblin`.
+3. **should-fix, fixed** (`test_t29_redraw.py:360-362`): the extra command now runs only for zsh, so bash checks the first command after the greeting again (green).
+4. **Nits, fixed.**
+   - The `%` test now calls `cli._live_output` itself.
+   - C locale: `[[ -o multibyte && ${#…▄} == 1 ]]` falls back to the still greeting (new `c_locale` case, which checks that the stub only gets `status --brief --wake`).
+   - design-t31 §2.1 header and the blink comment are corrected.
+
+## Findings (new or still open)
+
+1. **nit** `src/prompt_goblin/hooks/zsh.sh:162-164`: `__goblin_lpre` (line-pre-redraw) and `__goblin_lline` (line-finish) stay registered for the life of the shell after the goblin stops. The cost is one function call with one assignment on every redraw, which is negligible.
+   - Side effect: from the first prompt on, `widgets[zle-line-pre-redraw]` is `azhw:…`. Seen in the probe: a user's own `zle -N zle-line-pre-redraw` widget is kept and still runs on every redraw.
+   - A plugin loaded lazily *after* the first prompt that defines `zle-line-pre-redraw` with a plain `zle -N` replaces the dispatcher. Then only our skip rule is lost, and only while the goblin still moves.
+   - Suggestion: in `__goblin_lstop`, deregister both with `add-zle-hook-widget -d line-pre-redraw __goblin_lpre` and `add-zle-hook-widget -d line-finish __goblin_lline`, so a stopped goblin leaves nothing behind.
+2. **nit** `tests/test_t31_live.py:280`: the fast-typing loop went from 25 to 15 samples (0.3 s instead of 0.5 s). With `d="3 3"` that still spans several frames, so the check that the line stays intact while frames change still bites.
+   - Runtime: `test_t31_live.py` plus the edited T29 test took 29.0 s here (37 tests) while the tester's full suite ran in parallel. That is at the 30 s limit in the acceptance criteria. Watch it on CI.
 
 ## What was checked (no finding)
 
-- **Design match**: `--mood-line` is a bool flag that appends `"\n" + r.mood` after the two lines. Without the flag, `out` is built the same way as before, so the output is byte-identical (also tested). `cmd_prompt` imports nothing new (`test_hotpath.py` green). `r.mood` is the mood `cmd_prompt` saves to disk *before* it writes stdout. So the `status --brief` that follows reads the new mood. The background `record` does not write state, so there is no race there. For commands that are not real (`goblin …`, signal exits), `mood.step` returns the stored mood, so the mood line and the picture agree. `redraw` defaults to `False`, and the header gets `__GOBLIN_REDRAW=` / `=1` after `__GOBLIN_GREET=`. The greeting passes `--wake`. Wake writes only when the mood is not `ok`/0, uses `_force_and_save("ok", 0)` (counters kept, pets +0), and logs a `mood` event only when the mood name changes and `events` is on. With `ok`/0, the state bytes, mtime and log stay untouched (tested). README: the config line and the paragraph match the task.
-- **Hook safety**: every new read uses `${var-}` or `${var:+…}` (bash exempts `:+` from `set -u`, 3.2 included). The draw ends in `|| :` and sits inside `if`, so `set -e` cannot fire on it. zsh `__goblin_set` and precmd run under `emulate -L zsh`, so NO_UNSET and KSH_ARRAYS do not apply (no arrays are used anyway). `__goblin_set`: two-line output leaves the mood empty, and so does one-line or empty output. An empty plain line in three-line output still splits correctly. `$(…)` strips a trailing newline, and the badge stays on the plain line. An old hook still loaded after upgrade never passes the flag, so it still gets two lines. A new hook with an old binary: old `parse_prompt_args` ignores unknown flags, so it gets two lines and draws nothing. `status --wake` only exists in a new init's greeting, and that comes from the same install.
-- **Redraw off**: the guard `[[ -n ${__GOBLIN_REDRAW-} … ]]` fails at its first test, so there is no flag, no process, and no extra `status` call (stub log checked in tests).
-- **At most one picture per prompt**: the only drawing statement is in the real-command branch, and `__goblin_shown` is set before the draw. The first prompt seeds `__goblin_shown` and does not draw. Empty Enter goes through the branch with no command. `source` (zsh re-load resets `__goblin_started`), `exec` and nested shells seed again. TRAPALRM never passes the flag and never draws: it only clears `__goblin_mood`, which the next real prompt sets again. All of these are covered in pty tests for zsh and bash. Mutation in a scratch copy: removing the seed line makes the zsh reload test fail. In bash the seed is covered by `test_real_new_terminal_greets_ok_after_a_stored_sad`.
-- **Sprite**: in the sleepy grid, rows 0-3 at x13-15 are two whole-cell pairs, with no half block, and nothing else in those cells for any mood. `sprites.FACES` is unchanged, and the equality test with `sprites.js` passes. `_grid` precedence is right (`face if … else (TERMINAL_FACES.get(mood) or FACES…)`). Animate sleepy: the frames with `face=None` show the new z, the `LIDS` frames show no z (as before).
-- **The four edited old tests** each only follow design §1.5 / §1.2 and still guard what they guarded. The fourth header line is pinned, and "no more `__GOBLIN_` lines" moved to line 5. "Only sleepy has something in the top row" now also counts the colour-146 background, so the check still fails for any non-sleepy glyph. In the status pixel test the environment is fixed to 256 colours, so `48;5;146` is deterministic. In the t26 expected grid, only sleepy cells at x13-15 rows 0-3 change, and these hold nothing else.
-- **Tests run** (isolated HOME/ZDOTDIR/XDG_*/USELESS_FRIENDS_EVENTS, no cache or bytecode written): `test_t29_redraw.py` with `/bin/bash` 3.2.57: 30 passed in 12.2 s (task limit 20 s). With this file: `test_sprites`, `test_greet`, `test_status_pixels`, `test_t26_acceptance`, `test_hotpath`, `test_animate`: 197 passed. The tests wait for prompt text, not fixed times, with a 20 s timeout per step. `leftovers()` matches only argv that contains the temporary path, and the background `record` processes never carry it. Nothing was left running.
-- **Python 3.9**: no new syntax or library calls.
-- **Privacy**: no names, email addresses or absolute local paths in the diff. The commit author is the noreply handle.
+- **Stop paths**, as in round 1: Enter, empty Enter, Ctrl-C, preexec (`source`, `exec zsh`, `exit`), zshexit, SIGHUP, deadline, resize, PROMPT replaced or edited, re-load while moving. All 37 tests are green.
+- **No leftovers**: no child of the test shells left after my runs. The one `zsh -d -i` still alive belongs to the tester's full-suite run, not mine.
+- **Plain handler**: it calls `zle reset-prompt` only after its checks, and only the handler and `lstop` write to the terminal, both through zle.
+- **Coexistence**:
+  - A user's direct `zle-line-pre-redraw` and `zle-line-init` widgets still run (probe).
+  - A user's `zle -F` handler, their line-finish hook and `zshexit` still run (test).
+  - The option sets and `set -u`/`set -e` from round 1 are unaffected: the new functions use `emulate -L zsh`.
+- **Unchanged parts**: with `greet` off no hook is registered (`lstart` returns first). `bash.sh` and `goblin prompt`/`record` are untouched. No new Python.
+- **Privacy**: no names, emails or absolute local paths in the diff.
 
 APPROVED

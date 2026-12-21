@@ -44,6 +44,8 @@ def test_realistic_session_each_picture_has_the_stored_mood(tmp_path, shell):
     seen = []
     try:
         assert moods(t.first) == ["ok"]                               # the greeting only
+        t.enter()                            # T31: in zsh the moving greeting redraws until the first Enter,
+        if shell == "zsh": t.child.expect_exact(MARK)  # and Enter prints the prompt twice: take the second one too
         for line in ("false", "false", "true", "true", "true", "goblin pet", "goblin feed", "goblin sleep",
                      "git commit -q --allow-empty -m x"):
             out = t.cmd_out(line)
