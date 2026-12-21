@@ -39,8 +39,9 @@ def frame(mood: str, level: int, tick: int) -> tuple:
     return res[up:] + [" " * sprites.SIZE] * up, right
 
 
-def _lines(rows: list, right: int, head: list) -> list:
-    text = dict(zip(sprites.TEXT_ROWS, head))
+def _lines(rows: list, right: int, head: "Optional[list]") -> list:
+    """`head=None`: rows 4-5 end with their pad but no text (the zsh hook adds the text, design-t32)."""
+    text = dict(zip(sprites.TEXT_ROWS, ("", "") if head is None else head))
     return [" " * right + row + CLEAR_EOL + (" " * (sprites.GAP - right) + text[i] if i in text else "")
             for i, row in enumerate(rows)]
 

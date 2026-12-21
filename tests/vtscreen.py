@@ -1,7 +1,8 @@
-"""A small VT screen model for the T31 tests: what zle and the goblin frames need, nothing more.
+"""A small VT screen model for the T31/T32 tests: what zle and the goblin frames need, nothing more.
 
 Handles printable text with autowrap, CR/LF/BS/TAB, CUP/CUU/CUD/CUF/CUB/CHA, EL, ED, ICH/DCH/ECH, IL/DL,
 DECSC/DECRC (ESC 7 / ESC 8), scrolling, and cursor show/hide (`?25`). SGR, modes and OSC are ignored.
+`scroll` records every line that scrolled off the top (the terminal's scrollback), oldest first.
 """
 from __future__ import annotations
 
@@ -19,6 +20,7 @@ class Screen:
         self.hidden = False
         self.wrap = False
         self.scrolled = 0
+        self.scroll = []
         self.buf = ""
 
     def _blank(self):
@@ -26,6 +28,7 @@ class Screen:
 
     def _lf(self):
         if self.y == self.R - 1:
+            self.scroll.append("".join(self.g[0]).rstrip())
             self.g.pop(0)
             self.g.append(self._blank())
             self.scrolled += 1
@@ -157,6 +160,10 @@ class Screen:
 
     def lines(self) -> list:
         return ["".join(r).rstrip() for r in self.g]
+
+    def everything(self) -> str:
+        """Scrollback and screen together."""
+        return "\n".join(self.scroll + self.lines())
 
     def text(self) -> str:
         return "\n".join(self.lines())

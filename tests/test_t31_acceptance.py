@@ -1,7 +1,8 @@
-"""T31a acceptance gaps: the real goblin in a real zsh/bash pty, judged on what a user sees.
+"""T31a acceptance gaps (reworked for T32: the goblin moves above every prompt and goes on Enter): the real goblin
+in a real zsh/bash pty, judged on what a user sees.
 
-Covers what test_t31_live.py (stub goblin) does not: every mood's own loop from the real renderer, a long typed
-command, one still goblin in screen plus scrollback, SIGHUP, the fallbacks (NO_COLOR, narrow) and bash.
+Covers what test_t32_transient.py (stub goblin) does not: every mood's own loop from the real renderer, a long typed
+command, one goblin and none in the scrollback, SIGHUP, the fallbacks (NO_COLOR, narrow) and bash.
 Shells run isolated (own HOME/ZDOTDIR/XDG_*); no timing is asserted, children are reaped in finally.
 """
 from __future__ import annotations
@@ -18,7 +19,7 @@ import pytest
 from goblin_bin import GOBLIN
 from shellpty import MARK
 from test_t29_redraw import make_env, set_state
-from test_t31_live import Term, pexpect
+from test_t32_transient import Term, pexpect
 from vtscreen import Screen
 
 ZSH = shutil.which("zsh")
@@ -69,6 +70,12 @@ def real(tmp, rows=24, cols=100, cfg=("redraw = true", "greet = true"), extra=No
                                        dimensions=(rows, cols), timeout=20)
             self.child.delaybeforesend = 0.0
 
+        def count(self):
+            return sum("mood      " in l for l in self.screen.lines())
+
+        def shown(self):
+            return self.count() == 1
+
         def pictures(self):
             return "\n".join(self.screen.back + self.screen.lines()).count("mood      ")
 
@@ -83,10 +90,10 @@ def test_each_mood_moves_above_the_first_prompt(tmp_path, mood):
         assert t.ticker()
         base = t.screen.fed                                            # a redraw is ~1.7 KB; colour-only steps
         t.wait(lambda: t.screen.fed - base >= 3500, "two redraws of the %s loop" % mood, timeout=15)
-        t.wait(lambda: t.line().startswith(MARK), "prompt")
+        t.wait(lambda: t.line() == MARK.rstrip(), "prompt")
 
 
-def test_long_command_while_it_moves_runs_intact_and_leaves_one_goblin(tmp_path):
+def test_long_command_while_it_moves_runs_intact_and_leaves_one_goblin_none_in_scrollback(tmp_path):
     set_state(tmp_path, "ok", 0)
     body = "".join(chr(97 + i % 26) for i in range(150))
     cmd = "x=%s;echo n${#x}n;seq 1 60" % body
@@ -105,8 +112,8 @@ def test_long_command_while_it_moves_runs_intact_and_leaves_one_goblin(tmp_path)
         assert t.gone(pid)
         t.wait_prompt()
         t.settle(0.5)
-        assert t.pictures() == 1                                       # screen plus scrollback: one still goblin
-        assert t.screen.back, "the goblin should have scrolled into the scrollback"
+        assert t.pictures() == 1                                       # screen plus scrollback: one goblin, the new prompt's
+        assert t.screen.back and "mood      " not in "\n".join(t.screen.back)     # lines scrolled out, none of them a goblin
 
 
 def test_real_two_line_prompt_with_rprompt_and_a_theme_precmd(tmp_path):
@@ -119,7 +126,7 @@ def test_real_two_line_prompt_with_rprompt_and_a_theme_precmd(tmp_path):
         t.send("\r")
         t.wait(lambda: "hi" in t.screen.lines(), "output")
         t.settle(0.4)
-        assert t.pictures() == 1 and not t.kids()
+        assert t.pictures() == 1 and len(t.kids()) == 1
     sub = tmp_path / "theme"
     for d in ("work", "zdot"):
         (sub / d).mkdir(parents=True)
@@ -134,12 +141,12 @@ def test_real_source_and_exec_while_it_moves(tmp_path):
         t.wait_text("mood      ok")
         t.send("source %s\r" % t.rc)
         t.settle(1.0)
-        assert not t.kids()
+        assert len(t.kids()) == 1 and t.pictures() == 1
         t.send("exec zsh -d -i\r")
         t.settle(1.0)
         t.run("echo ex$((1+1))", "ex2")
-        t.settle(0.5)
-        assert not t.kids()
+        t.wait(lambda: len(t.kids()) == 1, "the short `record` job ended: only the ticker is left", 3)
+        assert t.pictures() == 1
 
 
 def test_sighup_to_the_shell_leaves_nothing(tmp_path):
@@ -172,8 +179,9 @@ def test_real_ctrl_c_empty_enter_and_resize_leave_no_ticker(tmp_path):
                 t.send(keys)
                 assert t.gone(pid)
             t.settle(0.4)
-            assert not t.kids()
+            assert len(t.kids()) == (0 if keys is None else 1)         # a new prompt, a new ticker; none after a resize
             t.run("echo q$((1+1))", "q2")
+            t.wait(lambda: len(t.kids()) == 1, "the short `record` job ended: only the ticker is left", 3)
             assert t.pictures() == 1
 
 
@@ -181,21 +189,32 @@ def test_real_ctrl_c_empty_enter_and_resize_leave_no_ticker(tmp_path):
     ("no_color", dict(extra={"NO_COLOR": "1"})),
     ("narrow", dict(cols=30)),
 ])
-def test_no_color_or_narrow_still_greets_without_moving(tmp_path, name, kw):
+def test_no_color_or_narrow_does_not_move(tmp_path, name, kw):
     with real(tmp_path, **kw) as t:
-        t.wait_text("mood")
+        if name == "no_color":
+            t.wait_text("mood")                                        # no frames: the still greeting of T28
         t.wait_prompt()
         t.settle(0.5)
-        assert not t.kids() and not t.has("FRAME-")
-        t.run("echo z$((1+1))", "z2")
+        assert not t.kids() and not t.has("FRAME-") and "\u2584" not in t.screen.everything()
+        t.send("echo z$((1+1))\r")                                     # narrow: frames exist, the text does not fit, no greeting
+        t.wait_text("z2")
+        t.wait(lambda: t.prompts() >= 2, "the next prompt")
         t.settle(1.0)                                                  # the prompt hook's own short jobs end
         ps = subprocess.run(["ps", "-o", "pid,command", "-p", ",".join(map(str, t.kids())) or "1"],
                             capture_output=True, text=True).stdout
         assert not t.kids(), ps
+        assert "(o . o)" in t.screen.text()
 
 
-def test_greet_off_has_no_greeting_and_no_ticker(tmp_path):
+def test_greet_off_still_moves_with_redraw_and_is_silent_with_both_off(tmp_path):
     with real(tmp_path, cfg=("redraw = true", "greet = false")) as t:
+        t.wait_text("mood      ok")                                  # the prompt's goblin, not a greeting
+        t.settle(0.3)
+        assert len(t.kids()) == 1 and t.pictures() == 1
+    sub = tmp_path / "off"
+    for d in ("work", "zdot"):
+        (sub / d).mkdir(parents=True)
+    with real(sub, cfg=("redraw = false", "greet = false")) as t:
         t.wait_prompt()
         t.settle(0.5)
         assert not t.kids() and not t.has("mood      ")
@@ -220,13 +239,13 @@ def test_bash_still_greets_once_and_starts_nothing(tmp_path):
         child.close(force=True)
 
 
-def test_python39_live_renders_when_available(tmp_path):
+def test_python39_frames_render_when_available(tmp_path):
     py = "/usr/bin/python3"
     if not os.path.exists(py) or subprocess.run([py, "-c", "import sys;sys.exit(sys.version_info[:2]!=(3,9))"]).returncode:
         pytest.skip("no Python 3.9")
     env = make_env(tmp_path)
     env.update({"PYTHONPATH": str(GOBLIN.parent.parent.parent / "src"), "PYTHONDONTWRITEBYTECODE": "1"})
     r = subprocess.run([py, "-I", "-c", "import sys;sys.path.insert(0,sys.argv[1]);from prompt_goblin import cli;"
-                        "cli.main(['status','--brief','--wake','--live','--cols=100','--lines=40'])",
+                        "cli.main(['status','--frames','--wake'])",
                         env["PYTHONPATH"]], env=env, capture_output=True, text=True, timeout=30, cwd=str(tmp_path / "work"))
-    assert r.returncode == 0 and r.stdout.startswith("pglive "), r.stderr[-300:]
+    assert r.returncode == 0 and r.stdout.startswith("pgframes 1 "), r.stderr[-300:]

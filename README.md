@@ -39,11 +39,9 @@ Put it last. Other tools that change `PROMPT_COMMAND`, `TMOUT` or your prompt af
 
 By default the goblin shows in `RPROMPT` (zsh) or as a prefix of `PS1` (bash). The hook always sets `GOBLIN_SEGMENT`, and exports `GOBLIN_SEGMENT_PLAIN` (same text, no colour, no shell wrappers).
 
-To see the goblin once when a terminal opens, set `greet = true` in the config file (see Configuration). It shows in each new window, tab, tmux pane or IDE terminal, never again in the same terminal (not after `source ~/.zshrc`, `exec zsh` or a nested shell) and never above later prompts. It costs about 35 ms at start-up. With powerlevel10k's instant prompt, leave it off: p10k warns about output during start-up.
+To see the goblin once when a terminal opens, set `greet = true` in the config file (see Configuration). It shows in each new window, tab, tmux pane or IDE terminal, never again in the same terminal (not after `source ~/.zshrc`, `exec zsh` or a nested shell). The new terminal also wakes the goblin with a fresh `ok` mood (counters stay). It costs about 35 ms at start-up. With powerlevel10k's instant prompt, leave it off: p10k warns about output during start-up.
 
-In zsh the greeting moves: it blinks above the first prompt while you type, until you press Enter (then the still picture stays above the line), or until the sleepy time (`idle_minutes`) has passed. Only the shell draws it, so typing, completion and editing work as usual. bash keeps the still greeting, and so does a terminal without colour (`NO_COLOR`), with `color = false`, under 14 lines high or too narrow.
-
-To see the pixel goblin again whenever its mood changes, set `redraw = true`. The goblin and its two lines are drawn once above the next prompt after a command that changed the stored mood (a failed command, a commit, `goblin pet`), not above every prompt, and never in the first prompt of a terminal. With `greet = true` a new terminal also wakes the goblin with a fresh `ok` mood (counters stay). A prompt where the mood changed takes about 35 ms longer; all other prompts cost one string compare.
+In zsh, `redraw = true` puts the pixel goblin and its two lines above every prompt, moving (blinking, hopping, shaking, by mood) while you think or type. When you press Enter, or Ctrl-C, the prompt is redrawn without it before the command runs: one goblin on screen (above the newest prompt), none in the scrollback, no small face beside it or on finished lines. The exit badge `[n]` stays alone in `RPROMPT` while the goblin shows. After a mood change the next prompt shows the new mood. After the sleepy time (`idle_minutes`) it goes still with its "z" face and nothing runs. Only the shell draws it, so typing, completion and editing work as usual; it costs one short helper process (a `zsh` that sleeps) per prompt, and no extra Python process. The small face comes back (as with `redraw = false`) in a terminal without colour (`NO_COLOR`), with `color = false`, under 14 lines high, too narrow for the two lines, with `placement none`, with powerlevel10k or starship, and for a prompt that a later hook rebuilds. If you own an `INT` trap or `TRAPINT`, the goblin of a line aborted with Ctrl-C stays on screen. With `greet = true` and `redraw = true` the greeting is this goblin (nothing is printed on top); where it cannot move, zsh still prints the still greeting. bash keeps the still greeting and does not use `redraw` for zsh-style moves: there it draws the picture once after a command that changed the mood.
 
 ## Using it with a prompt framework
 
@@ -128,7 +126,7 @@ File: `${XDG_CONFIG_HOME:-~/.config}/prompt-goblin/config.toml`. Changes take ef
     events = true            # set false to stop writing the shared log
     color = true
     greet = false            # true: the goblin and its two lines once above the first prompt of a new terminal
-    redraw = false           # true: draw the pixel goblin again above the prompt when its mood changes
+    redraw = false           # true: zsh moves the pixel goblin above every prompt, gone on Enter; bash draws it after a mood change
     show_exit_badge = true
     garden_glance = true     # false: no log tail read, no window lookups
     plant_side = "right"     # "left" or "right": where the goblin looks when the window position is unknown
