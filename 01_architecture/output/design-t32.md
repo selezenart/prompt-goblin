@@ -119,3 +119,20 @@ pinned by a test); a theme not on the list that rewrites PROMPT later is caught 
    Alternatives: after the counters text beside the goblin; hidden.
 3. **Sleepy time:** switch to the still "z" face and stop the ticker. *Recommended.* Alternative: keep moving to a
    fixed cap (e.g. 60 min).
+
+## Decision after the final review: the simpler version (owner)
+
+The review of fix round 3 showed that Ctrl-C at a moving goblin can end the whole interactive shell (a zsh segmentation
+fault, or an exit with status 1) when our `TRAPINT` removes the `zle -F` handler from inside the trap. So:
+
+- **No signal trap of ours.** `TRAPINT`, its states and the search flag are gone. Nothing of ours runs from a trap on Ctrl-C.
+  After Ctrl-C the old goblin stays above the aborted line, still; the next precmd stops the old ticker and the next prompt
+  gets a new moving goblin. Enter is unchanged (transient prompt by `zle-line-finish`, `accept-line` and `send-break`).
+- A shell that loaded the older hook and re-sources the new one gets our old `TRAPINT` removed (recognised by its body),
+  never a user's own.
+- `accept-line` and `send-break` are wrapped once, at the first prompt after a load (not at every prompt), and a widget that
+  already leads back to ours is neither saved nor wrapped. A plugin that wraps again at each prompt now sits on top of
+  ours; the user's own widget runs on every Enter.
+- Test and proof: `_tools/ctrlc_stress.py` presses Ctrl-C at random moments at a moving goblin and counts presses, lost
+  keys and shell deaths (numbers in `02_build/output/T32a.md`). Rule from the owner: if the new code ever kills a shell, the
+  feature is dropped.

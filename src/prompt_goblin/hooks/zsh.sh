@@ -7,7 +7,9 @@ if [[ -o interactive ]] && command -v goblin >/dev/null 2>&1 && zmodload zsh/dat
 autoload -Uz add-zsh-hook
 # re-load: an earlier moving goblin (if any) ends before its functions are replaced
 if (( ${+functions[__goblin_lstop]} )); then __goblin_lstop none; __goblin_lrestore; fi
-# our own Ctrl-C trap (its body names __goblin_lfinish) goes on re-load, like TRAPALRM below
+# T32 round 1-3 defined a TRAPINT of ours (the goblin is gone on Ctrl-C); it could end the shell. A shell that loaded that
+# hook still has it: remove it now (its body names __goblin_lfinish; a user's own TRAPINT never does). Nothing of ours
+# runs from a signal trap on Ctrl-C any more.
 if (( ${+functions[TRAPINT]} )) && [[ ${functions[TRAPINT]} == *__goblin_lfinish* ]]; then unfunction TRAPINT 2>/dev/null; fi
 # re-load (`source ~/.zshrc`): the segment we put in RPROMPT earlier is still there; strip it before
 # __goblin_prev is reset below, or the old faces stay for good. Nothing else in RPROMPT is touched.
@@ -16,7 +18,7 @@ export GOBLIN_HOOK=1 GOBLIN_HOOK_SHELL=zsh GOBLIN_SEGMENT_PLAIN=
 typeset -g GOBLIN_SEGMENT= __goblin_ran= __goblin_started= __goblin_w1= __goblin_w2= __goblin_rmrf=
 typeset -g __goblin_t0= __goblin_idle=0 __goblin_last=$EPOCHSECONDS __goblin_prev= __goblin_asleep=
 typeset -g __goblin_mood= __goblin_badge= __goblin_t1= __goblin_t2= __goblin_have= __goblin_off= __goblin_gob= __goblin_hooked=
-typeset -g __goblin_nrows=0 __goblin_isr= __goblin_lfd= __goblin_lpid= __goblin_lbase= __goblin_lset= __goblin_lsize= __goblin_llw= __goblin_fw=0
+typeset -g __goblin_nrows=0 __goblin_lfd= __goblin_lpid= __goblin_lbase= __goblin_lset= __goblin_lsize= __goblin_llw= __goblin_fw=0
 typeset -ga __goblin_lf __goblin_ld
 typeset -gA __goblin_F __goblin_M
 __goblin_F=(); __goblin_M=()
@@ -70,8 +72,9 @@ __goblin_apply() {                     # placement, never duplicated
   __goblin_prev=${GOBLIN_SEGMENT:+$GOBLIN_SEGMENT }; RPROMPT=$__goblin_prev$rest; }
 # The goblin above every prompt (design-t32), zsh only, `redraw = true`. PROMPT gets the goblin's 8 rows in front of the
 # user's own; a `zselect` ticker in a process substitution wakes zle through `zle -F`, the handler swaps the frame and
-# runs `zle reset-prompt`. Only zle writes to the terminal while it moves. On Enter (line-finish) and Ctrl-C (TRAPINT)
-# the prompt is redrawn without it before the command runs (transient prompt). Stop paths: line-finish, TRAPINT,
+# runs `zle reset-prompt`. Only zle writes to the terminal while it moves. On Enter (line-finish)
+# the prompt is redrawn without it before the command runs (transient prompt). After Ctrl-C nothing of ours runs (no signal
+# trap): the old goblin stays above the aborted line, still, and the next precmd stops its ticker. Stop paths: line-finish,
 # preexec, precmd, zshexit, EOF (deadline), resize, tall buffer, PROMPT changed by someone else.
 __goblin_lstop() {                     # $1 = still | none; idempotent, safe outside zle
   emulate -L zsh
@@ -105,9 +108,8 @@ __goblin_ldrop() {                     # no goblin for the rest of this prompt: 
 __goblin_ltick() {                     # plain `zle -F` handler (not a widget: LASTWIDGET and zle's "last command" stay)
   emulate -L zsh
   local IFS=$' \t\n\0'                                   # the user's IFS must not change our word splitting or reads
-  local l __goblin_inh=1                               # TRAPINT sees this: a Ctrl-C that lands in the handler would be lost
+  local l
   [[ ${1-} == $__goblin_lfd && -n ${__goblin_lfd-} ]] || return 0
-  [[ ${__goblin_isr-} == 2 ]] && __goblin_isr=         # the pair of trap runs for a search-ending Ctrl-C is over
   if ! read -r -u $1 l 2>/dev/null; then __goblin_lstop still eof; return 0; fi
   if [[ $PROMPT != "$__goblin_lset" ]]; then          # someone else changed PROMPT: our frame goes wherever it sits
     local old=$PROMPT
@@ -142,7 +144,6 @@ __goblin_rows() {                      # __goblin_nrows = screen rows of the pro
 __goblin_lpre() {                      # line-pre-redraw: the last widget a key ran (handlers do not set it); a tall buffer
   emulate -L zsh                       # (wrapped lines counted) would scroll the goblin's top out of reach: it goes
   __goblin_llw=${LASTWIDGET-}
-  [[ ${__goblin_isr-} == 2 ]] && __goblin_isr=         # the pair of trap runs is over (or the second never came)
   if [[ -n ${__goblin_lset-} && $PROMPT == "$__goblin_lset" ]]; then
     __goblin_rows $__goblin_lbase
     (( __goblin_nrows + 8 > LINES - 1 )) && __goblin_ldrop
@@ -160,7 +161,7 @@ __goblin_lrestore() {                  # PROMPT back to the user's own; our fram
   __goblin_lset=
   return 0
 }
-__goblin_lfinish() {                   # zle line-finish, accept-line, TRAPINT: the transient prompt, the goblin is gone before the command
+__goblin_lfinish() {                   # zle line-finish, accept-line, send-break: the transient prompt, the goblin is gone before the command
   emulate -L zsh
   __goblin_lstop none
   if [[ -n ${__goblin_lset-} ]]; then
@@ -185,11 +186,9 @@ __goblin_accept() {
 __goblin_sbreak() {
   if [[ -n "${__goblin_in-}" ]]; then zle .send-break -- "$@"; return; fi
   local __goblin_in=1
-  { { [[ -n "${__goblin_isr-}" || "${KEYMAP-}" == isearch || "${KEYMAP-}" == menuselect ]] || __goblin_lfinish; } 2>/dev/null || :; } always { TRY_BLOCK_ERROR=0; }
+  { { [[ "${KEYMAP-}" == isearch || "${KEYMAP-}" == menuselect ]] || __goblin_lfinish; } 2>/dev/null || :; } always { TRY_BLOCK_ERROR=0; }
   if [[ -n "${widgets[__goblin_osb]-}" ]]; then zle __goblin_osb -- "$@"; else zle .send-break -- "$@"; fi
 }
-__goblin_isu() { __goblin_isr=1; }                     # zle isearch-update / isearch-exit: is a search running?
-__goblin_ise() { __goblin_isr=; }
 __goblin_lexit() { __goblin_lstop none; }              # zshexit: no zle
 __goblin_ltimer() {                    # the ticker (a subshell): its pid, then a frame number per step until the deadline
   emulate -L zsh
@@ -253,7 +252,6 @@ __goblin_place() {                     # the goblin if wanted and it fits, else 
 }
 __goblin_lline() {                     # zle line-init (zsh runs a Ctrl-C trap after precmd, so the new goblin can be gone)
   emulate -L zsh
-  [[ ${__goblin_isr-} == 2 ]] && __goblin_isr=
   [[ -n ${__goblin_gob-} && ${CONTEXT-} == start ]] || return 0      # not for PS2 lines (select, vared) either
   if [[ -n ${__goblin_lfd-} ]]; then
     [[ $PROMPT == "$__goblin_lset" ]] && return 0
@@ -287,15 +285,19 @@ __goblin_finit() {                     # init time: ask for the frames of all mo
   __goblin_F=("${(@kv)fr}"); __goblin_M=("${(@kv)mo}"); __goblin_fw=$fw; __goblin_have=1
   return 0
 }
-__goblin_wrap() {                      # at every prompt: our wrapper on accept-line and send-break, whatever is there now
+__goblin_wrap() {                      # once, at the first prompt after a load: our wrapper on accept-line and send-break
   emulate -L zsh
   local w name saved fn
+  local -a back
   for w in accept-line:oacc:accept send-break:osb:sbreak; do
     name=${w%%:*}; saved=__goblin_${${w#*:}%%:*}; fn=__goblin_${w##*:}
+    back=(${(@k)widgets[(R)user:$fn]:#$name})            # other names that lead to our wrapper (a plugin's saved "original")
     case ${widgets[$name]-} in
-      user:$fn) ;;                                       # ours already (also after a re-load: the saved one stays)
+      user:$fn) ;;                                       # ours already (a re-load): what we saved stays
       builtin) zle -D $saved 2>/dev/null; zle -N $name $fn;;
-      user:*|completion:*) zle -A $name $saved && zle -N $name $fn;;     # a plugin's or the user's own: keep it, call it
+      user:*|completion:*)
+        if (( $#back )); then zle -D $saved 2>/dev/null  # the widget on top already leads back to ours: do not wrap, do not save it
+        else zle -A $name $saved && zle -N $name $fn; fi;;   # a plugin's or the user's own: keep it, call it
     esac
   done
   return 0
@@ -310,11 +312,10 @@ __goblin_precmd() {
     add-zle-hook-widget line-pre-redraw __goblin_lpre
     add-zle-hook-widget line-finish __goblin_lfinish
     add-zle-hook-widget line-init __goblin_lline
-    add-zle-hook-widget isearch-update __goblin_isu
-    add-zle-hook-widget isearch-exit __goblin_ise
     add-zsh-hook zshexit __goblin_lexit
+    __goblin_wrap                                        # once per load, not at every prompt: a plugin that wraps again at
+                                                         # each prompt would otherwise make us save its wrapper over the user's
   fi
-  if [[ -n $__goblin_hooked ]]; then __goblin_wrap; fi
   local show=$want; (( ${#${(@M)jobstates:#running*}} )) && show=      # a running job that ends at the prompt makes zsh draw it again below
   if [[ -z $__goblin_ran ]]; then                        # empty Enter (or first prompt)
     if [[ -z $__goblin_started ]]; then __goblin_started=1
@@ -376,7 +377,6 @@ __goblin_alrm_free() {                   # $1 = signal name to look for in the t
   if (( $+builtins[zf_rm] )); then zf_rm -f -- $tf 2>/dev/null; else command rm -f -- $tf 2>/dev/null; fi
   return $rc
 }
-__goblin_int_free() { local keep=$__goblin_why; __goblin_alrm_free INT; local rc=$?; __goblin_why=$keep; return $rc; }
 __goblin_why=
 # Re-load (`source ~/.zshrc`): when we installed live sleep before (marker set), decide about
 # each piece on its own, then decide anew. Our TRAPALRM (its body names __goblin_asleep) always
@@ -418,29 +418,6 @@ if [[ -z $__goblin_why ]]; then
     __goblin_apply
     zle && zle reset-prompt
     return 0                                             # never non-zero (would act as the signal)
-  }
-fi
-# Ctrl-C at the prompt skips line-finish: our trap does the transient (design-t32). Only when the user owns no INT
-# trap (a TRAPINT function or `trap ... INT`); with theirs the goblin of an aborted line stays (documented).
-if [[ -n ${__GOBLIN_REDRAW-} ]] && ! (( ${+functions[TRAPINT]} )) && __goblin_int_free; then
-  TRAPINT() {
-    emulate -L zsh
-    # Not while a search or a menu selection ends: Ctrl-C then leaves the same prompt standing. zsh runs the trap twice
-    # for that one key, in a fixed order with no redraw between, and no hook tells when the search is over: isearch-update
-    # sets 1, the first run makes it 2, the second 0, and line-pre-redraw or line-init clear a left-over 2. No timing.
-    if [[ -n ${__goblin_inh-} ]]; then
-      # The key landed in the tick handler (zle does not even answer there). An abort would end only the handler, so
-      # nothing is done and the key is lost, as it is for any code that zle -F runs; the goblin and the line stay and
-      # the next Ctrl-C works. (Pushing the key back with kill or `zle -U` was tried: lost again or a dead shell.)
-      :
-    elif zle; then
-      case ${__goblin_isr-} in
-        1) __goblin_isr=2;;                              # the first run of the trap for the key that ends a search
-        2) __goblin_isr=;;                               # the second run of the same key
-        *) [[ ${KEYMAP-} == (isearch|menuselect) ]] || __goblin_lfinish;;
-      esac                          # the marker __goblin_lfinish is how a re-load finds this trap
-    fi
-    return $(( 128 + $1 ))                               # the default: abort the line
   }
 fi
 # The moving goblin (design-t32): only zsh, only with `redraw = true`, and not with a theme that owns the prompt.

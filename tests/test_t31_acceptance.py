@@ -174,11 +174,23 @@ def test_real_ctrl_c_empty_enter_and_resize_leave_no_ticker(tmp_path):
             if keys is None:
                 t.child.setwinsize(24, 70)
                 assert t.gone(pid, 4)
+            elif keys == "x\x03":
+                t.send("x")
+                t.wait(lambda: t.line() == MARK + "x", "typed")
+                t.send("\x03")                                         # nothing of ours runs: the old goblin stays, still
+                assert t.gone(pid)
             else:
                 t.send(keys)
                 assert t.gone(pid)
             t.settle(0.4)
             assert len(t.kids()) == (0 if keys is None else 1)         # a new prompt, a new ticker; none after a resize
+            if keys == "x\x03":
+                t.send("echo q$((1+1))\r")
+                t.wait_text("q2")
+                t.wait(lambda: t.line() == MARK.rstrip(), "the next prompt")
+                t.wait(lambda: len(t.kids()) == 1, "the short `record` job ended: only the ticker is left", 3)
+                assert t.pictures() == 2                               # the still one above the aborted line and the new one
+                continue
             t.run("echo q$((1+1))", "q2")
             t.wait(lambda: len(t.kids()) == 1, "the short `record` job ended: only the ticker is left", 3)
             assert t.pictures() == 1
