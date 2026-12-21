@@ -20,3 +20,11 @@ In the owner's terminal on macOS: the moves, the live mood change from a second 
 Result: **approved by the owner** ("everything works"). No thin lines, flicker or speed problems reported.
 
 Not looked at: tmux, GNU screen, Linux, a light background.
+
+## T29b: redraw on mood change and the whole-cell "z" (owner's check by eye, 2026-12-20)
+
+In the owner's terminal, with `redraw = true`, the repo version loaded into the running shell: `goblin pet`
+drew the love goblin once, `goblin sleep` the sleepy one with the new "z". Result: **works** ("now everything
+works"). The owner then asked for the goblin to be replaced in place instead of a new picture (next round).
+
+Not looked at yet: the wake-up greeting in a new window (needs the installed version), bash, tmux.

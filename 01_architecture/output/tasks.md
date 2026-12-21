@@ -333,6 +333,21 @@ Owner wish 2026-12-20: the still pixel goblin with the `mood` and `counters` lin
 - Depends on: T28a.
 - Acceptance: each case has pass/fail; a fail becomes a finding for 02.
 
+### T29 Redraw on mood change, fresh mood on start (design: `design-t29.md`, approved 2026-12-20)
+Owner wishes 2026-12-20: the still goblin redraws above the next prompt when the mood changes (not above every prompt); a new terminal wakes it with a fresh mood, counters kept; the sleepy "z" without thin lines if cheap. Branch `build/round-19`.
+
+### T29a Build `--mood-line`, `redraw`, `--wake` and the whole-cell "z" (S)
+- Goal: `goblin prompt --mood-line` (design-t29 §1.1); config key `redraw`, default false, baked as `__GOBLIN_REDRAW=` after `__GOBLIN_GREET=` (§1.2); both hooks seed `__goblin_shown` on the first prompt and draw `goblin status --brief` once when the mood line differs (§1.3); `goblin status --brief --wake` and the greeting passes `--wake` (§1.4, §2); `sprites.TERMINAL_FACES` for sleepy (§1.5); README: config line `redraw = false` with a one-line comment, one paragraph under "Turn it on" (redraw, wake with `greet`, ~35 ms on prompts where the mood changed).
+- Owns: `src/prompt_goblin/cli.py` (`parse_prompt_args` flags, `cmd_prompt` output, `cmd_init` header, status arguments and `cmd_status`), `src/prompt_goblin/state.py` (`DEFAULT_CONFIG` only), `src/prompt_goblin/sprites.py`, `src/prompt_goblin/hooks/zsh.sh` and `bash.sh` (`__goblin_set`, `__goblin_precmd`, the greeting statement), `tests/stub_goblin.sh`, new `tests/test_t29_redraw.py`, `README.md`.
+- Depends on: owner approval of design-t29; T28a (merged). parallel: yes (only task in its round)
+- Acceptance: the full suite passes with existing tests unedited (only the stub gains `--mood-line`), on Python 3.9 too (CI); `tests/test_hotpath.py` passes; without `--mood-line` `goblin prompt` output is byte for byte unchanged; with `redraw` false the init output differs only by the `__GOBLIN_REDRAW=` line, no `--mood-line` and no extra process per prompt; all tests in design-t29 §5 pass in zsh and bash (bash 3.2 syntax), with `set -u` and `set -e` in the rc file; never more than one picture per prompt; `TRAPALRM` never draws; `--wake` leaves `state.json` untouched when the mood is already `ok`/0 and keeps counters otherwise; the sleepy terminal sprite has no half block in rows 0-3, x13-15, and `sprites.FACES` still equals `tests/data/sprites.js`; the new tests take under 20 s and leave no process running.
+
+### T29b Look at it in a real terminal (S, needs-owner: yes)
+- Goal: with `greet = true` and `redraw = true`: `false` (sad picture once), `false` again (none), three `true` (ok picture once), `goblin pet` (love), empty Enter (none); a second window sees the change on its next command; store a sad mood, open a new tab (greets `ok`); `source ~/.zshrc`, `exec zsh` (no picture); a narrow window; `goblin sleep` then `ls` (sleepy picture: does the new "z" read as a "z", no thin lines); does a prompt with a redraw feel slow.
+- Owns: `04_test/output/manual-pixels.md` (new section).
+- Depends on: T29a.
+- Acceptance: each case has pass/fail; a fail becomes a finding for 02; the owner says yes or no to the new "z".
+
 ---
 
 ## Parallel groups (rounds)
@@ -358,6 +373,8 @@ Owner wish 2026-12-20: the still pixel goblin with the `mood` and `counters` lin
 | 18 | owner: T27b, before the merge | T27 accepted |
 | 19 | T28a (after the owner approves `design-t28.md`; branch `build/round-18`) | 03 review + 04 test |
 | 20 | owner: T28b, before the merge | T28 accepted |
+| 21 | T29a (after the owner approves `design-t29.md`; branch `build/round-19`) | 03 review + 04 test |
+| 22 | owner: T29b, before the merge | T29 accepted |
 
 File ownership check: `cli.py` is owned by T01 → T06 → T11 → T15 → T19, which are in different rounds. `zsh.sh` is owned by T07 → T10. `LICENSE` is owned by T01 → T09. No two tasks in the same round own the same file. T13, T14, T16 and T17 only depend on T01/T05, so they are pulled forward where they are free. Their milestone *acceptance* still happens in its milestone round.
 

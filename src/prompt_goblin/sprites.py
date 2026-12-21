@@ -48,6 +48,13 @@ TERMINAL = (
     (4, 13, 8, 1, "#6aa33a"),
 )
 
+# Terminal-only faces, used when `_grid` gets no face: the sleepy "z" as two whole-cell steps
+# (top-left pair, lower-right pair), so rows 0-3 at x13-15 hold no half block.
+TERMINAL_FACES = {
+    "sleepy": ((5, 7, 2, 1, INK), (9, 7, 2, 1, INK), (7, 10, 2, 1, INK),
+               (13, 0, 2, 2, MUTE), (14, 2, 2, 2, MUTE)),
+}
+
 XTERM = {
     "#8fd14f": 113, "#a6e25b": 149, "#6aa33a": 71, "#c6f04a": 191, "#5b3f7a": 54,
     "#1b1424": 234, "#ffffff": 231, "#7fd4ff": 117, "#ff5d73": 203, "#b9a9c6": 146,
@@ -77,7 +84,7 @@ def color_level(env) -> int:
 
 
 def _grid(mood: str, face=None):
-    face = face if face is not None else FACES.get(mood, FACES["ok"])
+    face = face if face is not None else TERMINAL_FACES.get(mood) or FACES.get(mood, FACES["ok"])
     grid = [[None] * SIZE for _ in range(SIZE)]
     for x, y, w, h, c in FIXED + face + TERMINAL:
         for j in range(y, y + h):

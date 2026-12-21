@@ -18,6 +18,7 @@ DEFAULT_CONFIG = {
     "plant_side": "right",
     "garden_glance": True,
     "greet": False,
+    "redraw": False,
 }
 
 DEFAULT_STATE = {

@@ -77,7 +77,7 @@ def test_sprite_follows_the_stored_mood(env):
     assert not CSI.sub("", rows_of(pty(env))[0]).strip()
     pty(env, [str(REAL), "sleep"])
     out = pty(env)
-    assert CSI.sub("", rows_of(out)[0]).strip(), "sleepy shows the z in the top row"
+    assert "48;5;146" in rows_of(out)[0], "sleepy shows the z in the top row (whole cells, background colour)"
     assert "sleepy (age" in CSI.sub("", out)
 
 
