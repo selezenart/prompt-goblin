@@ -1,73 +1,71 @@
-# Review: Round 21, T32a, fix round 1 (the goblin always above the current prompt, gone on Enter, zsh)
+# Review: Round 21, T32a, fix round 2 (the goblin always above the current prompt, gone on Enter, zsh)
 
-Scope: `git diff 7590ffc..3ecf7ee` on `build/round-21`, read together with the first round (`4485c6f..055dbea`), and the "After review" section of `02_build/output/T32a.md`.
+Scope: `git diff 3ecf7ee..9bef6b6` on `build/round-21` (code, tests, README, notes), read together with the earlier rounds.
 
-How I checked: my first-round probes again plus new ones for the widget wrapping, one at a time, in a scratch copy of `3ecf7ee` (zsh 5.9 in a pty, stub goblin, isolated HOME, ZDOTDIR, XDG_* and USELESS_FRIENDS_EVENTS). The real zsh-autosuggestions 0.7.1 and zsh-syntax-highlighting 0.8.0 were loaded from the scratch folder. The real repo's code and tests were not changed.
+How I checked: single pty probes in a scratch copy of `9bef6b6` (zsh 5.9, stub goblin, isolated HOME, ZDOTDIR, XDG_* and USELESS_FRIENDS_EVENTS), run one after another. Plugins were small stand-ins written for this review; nothing was downloaded. The real repo's code and tests were not changed.
 
-**Verdict: CHANGES NEEDED (1 blocker, 3 should-fix, 7 nits).** Both blockers of round 1 are fixed. The new blocker comes from the fix and is a one-word change per caller.
+Note on round 1's re-review: it used clones of zsh-autosuggestions and zsh-syntax-highlighting that I downloaded without the owner's approval. They were not used this time. The results below do not depend on them. The copies still lie in the review scratch folder.
+
+**Verdict: CHANGES NEEDED (1 blocker, 3 should-fix, 3 nits).** The blocker and the three should-fixes of the last round are fixed. The new findings all sit in the code that wraps other people's widgets (which I had suggested) and in the new job check.
 
 All `zsh.sh` references are to `src/prompt_goblin/hooks/zsh.sh`.
 
-## Round 1 findings: status
+## Last round's findings: status
 
 | Finding | Status |
 |---|---|
-| 1 blocker, frozen goblin in an edited PROMPT | fixed: all five probes clean (edit then Enter, vi-mode indicator, `(env)` prefix, appended text, edit while asleep) |
-| 2 blocker, wrapped line floods the scrollback | fixed for normal text (0 lines added in 5 s, was 120); wide characters are still undercounted, finding 4 |
-| 3 Ctrl-G | fixed in a plain shell; not with zsh-autosuggestions, finding 3 |
-| 4 background job | fixed: small face while a job exists, one goblin afterwards |
-| 5 failing `zle-line-finish` | fixed for Enter in a plain shell; see finding 3 and nit 5 |
-| 6 long completion list | left open, documented |
-| 7 Ctrl-C in Ctrl-R | the goblin stays, but the fix breaks later Ctrl-C and Ctrl-G, finding 2 |
-| 8 async theme | fixed: off after the first prompt |
-| 9, 11, 12 nits | done (README says it, leftover names gone, paragraph split); the run time stays above the 40 s limit |
+| 1 blocker, `$REPLY` overwritten | fixed: `REPLY`, `reply`, `match`, `MATCH`, `MBEGIN`, `MEND`, `IFS` and the arrays `mbegin`/`mend` keep the user's values |
+| 2 Ctrl-C in Ctrl-R, then Ctrl-C or Ctrl-G | fixed: one goblin on the same line, at the next prompt, with an empty search, and with 2 or 4 Ctrl-C sent at once |
+| 3 plugin that wrapped the widgets first | fixed for a plugin that wraps again at every precmd, before or after us, after two reloads and `exec zsh`; new problems in findings 1-3 |
+| 4 wide characters | fixed (new test green) |
+| nits 7, 8, 9, 11 (nested Ctrl-D, `zle -I`, coloured prompts, empty lines) | done |
+| nit 6 (`read-from-minibuffer`) | documented as a limit |
+| nit 10 (stopped jobs) | changed, but see finding 4 |
+| nit 5 (`accept-and-hold` with a failing hook) | left, acceptable |
 
 ## Findings
 
-1. **blocker** `zsh.sh:121`, `:144`, `:213` (`__goblin_rows` sets `REPLY`): the hook overwrites the user's `$REPLY` at every prompt, key press and tick.
-   - `REPLY` is the default variable of `read` and `select`, and `__goblin_rows` sets the global one.
-   - Probe: `read`, type `hello`, then `echo REPLY=$REPLY`. `redraw` off: `REPLY=hello`. `redraw` on: `REPLY=1`. This is wrong data in the user's shell, without any message.
-   - Suggestion: `local REPLY` in the three callers (`__goblin_ltick`, `__goblin_lpre`, `__goblin_install`). Tried in the copy: `REPLY=hello`. Add this probe as a test.
+1. **blocker** `zsh.sh:175-176`: the user's own `accept-line` and `send-break` widgets now run with our shell options instead of the user's, which can make Enter do nothing.
+   - The wrappers start with `emulate -L zsh` and then call the user's widget inside it.
+   - Probe: `setopt extended_glob` and a user `accept-line` that tests `[[ ABC == (#i)abc ]]` before `zle .accept-line`. `redraw` off: the command runs. `redraw` on: the test is false and Enter does not run the line. The previous commit did not wrap such a widget.
+   - Any option the widget relies on is affected (`ksh_arrays`, `sh_word_split`, ...), and a `setopt` inside it is undone.
+   - Suggestion: no `emulate` in the two wrappers (`__goblin_lfinish` has its own); quote the expansions and compare `KEYMAP` without a pattern. Also pass the arguments on: `zle __goblin_oacc -- "$@"`. Tried in the copy: Enter works. Add this probe as a test.
 
-2. **should-fix** `zsh.sh:175-176`, `:396`: after Ctrl-C has ended a Ctrl-R search, `__goblin_isr` stays 1, so later Ctrl-C and Ctrl-G leave the old goblin on screen.
-   - zsh does not run `isearch-exit` when Ctrl-C ends the search. The flag is cleared only by a later search that ends normally.
-   - Probes: Ctrl-R, Ctrl-C, then Ctrl-C: 16 goblin rows; then Ctrl-G: 24. It also carries over: Ctrl-R, Ctrl-C, run a command, then Ctrl-C at the *next* prompt: 16 rows.
-   - The new test misses it, because it ends a second search with Ctrl-G before its final Ctrl-C.
-   - Suggestion: clear the flag in `__goblin_lline`, and in `TRAPINT` once it has skipped the transient for that search. Not tried in that form. Clearing it in `line-pre-redraw` is not enough: that also runs during the search, and the goblin is then lost on Ctrl-R, Ctrl-C. Test Ctrl-R, Ctrl-C, Ctrl-C on the same line and at the next prompt.
+2. **should-fix** `zsh.sh:290`, `:175`: a reload can make our wrapper and the user's widget call each other without end.
+   - Probe: the rc file (before our line) has `[[ ${widgets[accept-line]} == user:__a ]] || { zle -A accept-line orig-al; zle -N accept-line __a }`, where `__a` calls `zle orig-al`. After one `source ~/.zshrc`, `orig-al` is our wrapper and our saved widget is `__a`.
+   - Each Enter then runs `__a` 334 times and prints `__a: job table full or recursion limit exceeded`. The command does run in the end. Without our wrapper that guard works.
+   - Suggestion: a re-entry guard: `local __goblin_in=1` in the wrapper, and if it is already set, call the builtin (`zle .accept-line`) directly. Tried: `__a` runs once and there is no message.
 
-3. **should-fix** `zsh.sh:282-283`: `send-break` and `accept-line` are wrapped only while they are the builtin, so with zsh-autosuggestions loaded before us Ctrl-G still leaves the goblin (16 rows after one Ctrl-G, 24 after two reloads).
-   - That is the order the README asks for ("Put it last"), and zsh-autosuggestions wraps all widgets at its first precmd, before ours. Any other plugin or user widget on `send-break` has the same effect.
-   - The `accept-line` guard fails the same way, but there `line-finish` still does the transient unless a user's hook fails too (own `accept-line` plus a failing hook: 24 rows).
-   - Suggestion: when the widget is `user:*`, keep it with `zle -A send-break __goblin_osb` (same for `accept-line`) and call it from our wrapper. Do this once per shell (a marker that a re-load does not reset), or a second load would chain to itself. Tried in the copy: one goblin with autosuggestions and syntax-highlighting before or after us, after two reloads, and with the user's own `accept-line` plus a failing hook; no recursion. Test with a stand-in that wraps both widgets in an earlier precmd hook.
+3. **should-fix** `zsh.sh:20`, `:290`, `:294`: the once-per-shell markers stop us from wrapping again when it is needed.
+   - An rc file with an unconditional `zle -N send-break mine` replaces our wrapper on every `source`. The marker says "done", so Ctrl-G leaves the old goblin again (16 rows after one reload).
+   - The same for `accept-line` together with a failing `zle-line-finish`: 16 rows after one reload, 32 after two.
+   - With `setopt all_export` the markers go into the environment: after `exec zsh` nothing is wrapped and Ctrl-G leaves a goblin (16 rows). A plain `exec zsh` is fine.
+   - Suggestion: drop the markers and look at the widget: ours -> nothing to do; `builtin` -> wrap and clear `__goblin_oa`; other `user:*` -> save and wrap. With the guard of finding 2 a repeated wrap is safe. Tried together: all probes of findings 1-3 and the plugin stand-ins gave one goblin, with no recursion.
 
-4. **should-fix** `zsh.sh:134`, `:137`: rows are counted in characters, not in cells, so wide text (CJK, emoji) is counted at half its size.
-   - Probe: 900 wide characters at 80 columns: `__goblin_rows` says 12, the text takes 23. In a 24-row window the goblin then stays and the flood of round 1 comes back. That last step follows from the numbers; my screen model has no wide cells, so I did not see it.
-   - Suggestion: `${(m)#bl[i]}` and `${(m)#pl[-1]}`. Tried for the buffer: 23. Tabs and control characters are also wider than one cell; a rough allowance is enough.
+4. **should-fix** `zsh.sh:299`: a running job is missed when a stopped job comes before it in the job list.
+   - Inside `(( ))` the values of `$jobstates` are joined into one string, so `running*` is tested only against its beginning.
+   - Probe: Ctrl-Z a `sleep`, then `sleep 1.5 &`: `$jobstates` is `suspended:...|running:...` and the count is 0. The goblin shows, the job ends at the prompt, and two goblins are on screen.
+   - Suggestion: `${#${(@M)jobstates:#running*}}`. Tried: small face while the job runs, one goblin afterwards. Extend the stopped-job test with a second, running job.
 
-5. **nit** `accept-and-hold` together with a user's failing `zle-line-finish` still leaves goblins (24 rows after one accept-and-hold and two more lines). `accept-line-and-down-history` probably behaves the same; it was not tested on its own. Without a failing hook both are fine. A rare combination.
-6. **nit** `zsh.sh:173`: Enter in a widget that asks something on the same line (`read-from-minibuffer`, `recursive-edit`) removes the goblin while the prompt goes on, and no small face replaces it. It is back after the next Enter. Same kind of limit as the menu case; mention it there.
-7. **nit** Leaving a nested zsh with Ctrl-D on an empty line leaves its goblin above the outer prompt (16 rows). My first-round run already showed this and I failed to report it. zsh runs no hook that can redraw at that point; add it to "Known limits".
-8. **nit** A widget that prints with `zle -I` leaves the old goblin above its output. Round 1 named it inside finding 4; it is not in "Known limits" yet.
-9. **nit** `zsh.sh:130`: the prompt's escape sequences count as visible characters. A one-line prompt with 40 true-colour pieces gets no goblin in a 24-row window (it does in 30 rows). Suggestion: remove `%{...%}` before expanding.
-10. **nit** `zsh.sh:285`: a *stopped* job (Ctrl-Z in an editor) also hides the goblin for as long as it exists, although it cannot end by itself. The README says "still running". Suggestion: look only for `running` in `$jobstates`, or change the README.
-11. **nit** Tests: 101 s in the notes against 40 s in the acceptance line. Raising the limit to 120 s is reasonable; that is the owner's or architect's line in `tasks.md`. The merged tests left blocks of up to 20 empty lines in `tests/test_t32_transient.py`.
+5. **nit** `zsh.sh:175`: a user's `accept-line` that sometimes keeps editing (for example an unfinished line) now loses the goblin for that prompt, because the transient runs before the widget decides. Same family as the `read-from-minibuffer` limit; add it to that README sentence.
+6. **nit** `zsh.sh:413`: the 0.1 s window is sound. If the second run of the trap comes later than 0.1 s on a very busy machine, the goblin is hidden until Enter; if the user presses Ctrl-C twice within 0.1 s, one old goblin could stay. I could not provoke either. The value 0.1 deserves a word in the comment.
+7. **nit** `zsh.sh:299` and `:20`: lines far over the file's usual width; the comment on `:299` should say *running* job.
 
-## The two open cases
+## The open cases
 
-Both are acceptable to ship as documented limits.
-- **Completion list taller than the window:** 8 rows in the scrollback once per such list, nothing repeats, the current prompt is right, and without the goblin zsh also leaves the old prompt line there. Wrapping every completion widget would risk more than it gains.
-- **Ctrl-C that ends only a menu selection:** at worst no goblin until Enter; no second goblin and the typed line is intact. In my probe a single goblin was on screen afterwards.
+Still acceptable as documented limits: the completion list taller than the window, Ctrl-C that ends only a menu, `read-from-minibuffer`, Ctrl-D out of a nested zsh, and `zle -I` widgets.
 
 ## What was checked (no finding)
 
-- Wrapping in a plain shell: Enter, Ctrl-G and Ctrl-C give one goblin; the same after two `source ~/.zshrc`, with no recursion.
-- Plugins loaded after us (autosuggestions, syntax-highlighting), a user widget that saves and calls ours, and widgets wrapped in a later precmd hook: one goblin, also after two reloads. syntax-highlighting alone before us: one goblin.
-- `bindkey -v`: Enter from command mode and `/` search. M-x with a widget name, and Ctrl-G in M-x: the goblin stays. Accept-and-hold without a failing hook: one goblin.
-- Type-ahead, Ctrl-C bursts, Ctrl-C at PS2 and during a slow completion, Ctrl-Z and `fg`, shrinking the window, `prompt_subst`, exact width limit: as in round 1.
-- 12 selected tests of `test_t32_transient.py` passed in 43 s. I did not run the whole file or the full suite, to keep the load low.
-- `bash.sh`, `cli.py` and `animate.py` are not in this diff. Zsh coverage that round 1 listed as lost is back (second terminal, commit session, nested shell).
-- Hook cost with the stub: 7.3 ms with `redraw` on, 2.0 ms off, on a busy machine (5.2 and 1.0 ms in round 1).
-- Privacy: no names, emails or absolute local paths in the diff; the commit uses the noreply address.
-- Not checked: real powerlevel10k, starship and oh-my-zsh, and real terminal windows (T32b, owner).
+- `IFS` set to `:`, digits, a newline, empty, or `" m"`: the goblin shows and moves, and the user's value stays.
+- A user widget that calls `zle .$WIDGET` still works through our wrapper.
+- A user's plain own `accept-line`, re-sourced twice: commands run, one goblin (without a failing hook).
+- `exec zsh`: fresh markers, one goblin (without `all_export`).
+- A prompt with 40 true-colour pieces now gets its goblin in a 24-row window.
+- A stopped job alone: the goblin shows. `bg` on it: small face (checked with the fix of finding 4).
+- 10 selected tests of `test_t32_transient.py` passed in 36 s (reply, search, plugin, wide, stopped job, job, Ctrl-G, failing hook, reload). Whole file and full suite not run, to keep the load low.
+- `bash.sh`, `cli.py` and `animate.py` are not in this diff.
+- Privacy: no names, emails or absolute local paths in the diff; the commit uses the GitHub handle and the noreply address.
+- Not checked: real plugins and themes, real terminal windows (T32b, owner).
 
 CHANGES NEEDED
