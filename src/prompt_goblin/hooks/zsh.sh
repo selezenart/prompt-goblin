@@ -16,7 +16,7 @@ export GOBLIN_HOOK=1 GOBLIN_HOOK_SHELL=zsh GOBLIN_SEGMENT_PLAIN=
 typeset -g GOBLIN_SEGMENT= __goblin_ran= __goblin_started= __goblin_w1= __goblin_w2= __goblin_rmrf=
 typeset -g __goblin_t0= __goblin_idle=0 __goblin_last=$EPOCHSECONDS __goblin_prev= __goblin_asleep=
 typeset -g __goblin_mood= __goblin_badge= __goblin_t1= __goblin_t2= __goblin_have= __goblin_off= __goblin_gob= __goblin_hooked=
-typeset -g __goblin_lfd= __goblin_lpid= __goblin_lbase= __goblin_lset= __goblin_lsize= __goblin_llw= __goblin_fw=0
+typeset -g __goblin_isr= __goblin_lfd= __goblin_lpid= __goblin_lbase= __goblin_lset= __goblin_lsize= __goblin_llw= __goblin_fw=0
 typeset -ga __goblin_lf __goblin_ld
 typeset -gA __goblin_F __goblin_M
 __goblin_F=(); __goblin_M=()
@@ -86,7 +86,7 @@ __goblin_lstop() {                     # $1 = still | none; idempotent, safe out
       __goblin_lset=${__goblin_lf[1]}$'\n'${__goblin_lbase-}; PROMPT=$__goblin_lset
       zle 2>/dev/null && zle reset-prompt
     fi
-  elif [[ ${1-} != still ]]; then __goblin_lset=; fi
+  fi
   return 0
 }
 __goblin_rstrip() {                    # RPROMPT back to the user's own part (our face or badge goes)
@@ -107,8 +107,10 @@ __goblin_ltick() {                     # plain `zle -F` handler (not a widget: L
   local l
   [[ ${1-} == $__goblin_lfd && -n ${__goblin_lfd-} ]] || return 0
   if ! read -r -u $1 l 2>/dev/null; then __goblin_lstop still eof; return 0; fi
-  if [[ $PROMPT != "$__goblin_lset" ]]; then          # someone else changed PROMPT: if only edited, drop our frame
-    __goblin_lrestore; __goblin_lstop none; __goblin_gob=
+  if [[ $PROMPT != "$__goblin_lset" ]]; then          # someone else changed PROMPT: our frame goes wherever it sits
+    local old=$PROMPT
+    __goblin_lstop none; __goblin_lrestore; __goblin_gob=
+    [[ $PROMPT == "$old" ]] && __goblin_off=1          # replaced, not edited: a theme owns PROMPT, leave it alone
     __goblin_apply
     zle reset-prompt
     return 0
@@ -116,40 +118,62 @@ __goblin_ltick() {                     # plain `zle -F` handler (not a widget: L
   if [[ $COLUMNS:$LINES != "$__goblin_lsize" ]]; then __goblin_ldrop; return 0; fi
   [[ $l == <-> && -n ${__goblin_lf[l]-} ]] || return 0
   [[ ${__goblin_llw-} == *(complet|menu|list-choices|expand-or|expand-word|_main_complete)* ]] && return 0
+  __goblin_rows $__goblin_lbase
+  (( REPLY + 8 > LINES - 1 )) && { __goblin_ldrop; return 0; }       # the edit buffer grew: no room for the goblin
   __goblin_lset=${__goblin_lf[l]}$'\n'$__goblin_lbase; PROMPT=$__goblin_lset
   zle reset-prompt
   return 0
 }
+__goblin_rows() {                      # REPLY = screen rows of the prompt $1 plus the edit buffer (wrapped lines count)
+  emulate -L zsh
+  local -a pl bl; local -i n i w
+  local e=${(%)1} b=${BUFFER-}${POSTDISPLAY-}
+  pl=("${(@ps:\n:)e}"); bl=("${(@ps:\n:)b}")
+  n=$(( $#pl - 1 ))
+  for (( i = 1; i <= $#bl; i++ )); do
+    w=${#bl[i]}; (( i == 1 )) && w+=${#pl[-1]}
+    (( n += 1 + w / (COLUMNS > 0 ? COLUMNS : 80) ))
+  done
+  (( $#bl )) || (( n += 1 + ${#pl[-1]} / (COLUMNS > 0 ? COLUMNS : 80) ))
+  REPLY=$n
+}
 __goblin_lpre() {                      # line-pre-redraw: the last widget a key ran (handlers do not set it); a tall buffer
-  emulate -L zsh                       # would scroll the goblin's top out of reach, so it goes for this prompt
+  emulate -L zsh                       # (wrapped lines counted) would scroll the goblin's top out of reach: it goes
   __goblin_llw=${LASTWIDGET-}
   if [[ -n ${__goblin_lset-} && $PROMPT == "$__goblin_lset" ]]; then
-    local -a bl; bl=("${(@f)BUFFER}")
-    (( $#bl > LINES - 10 )) && __goblin_ldrop
+    __goblin_rows $__goblin_lbase
+    (( REPLY + 8 > LINES - 1 )) && __goblin_ldrop
   fi
   return 0
 }
-__goblin_lrestore() {                  # PROMPT back to the user's own; our frame is also cut out of an edited PROMPT
+__goblin_lrestore() {                  # PROMPT back to the user's own; our frame is cut out of an edited or wrapped PROMPT
   emulate -L zsh
   if [[ -n ${__goblin_lset-} ]]; then
     if [[ $PROMPT == "$__goblin_lset" ]]; then PROMPT=${__goblin_lbase-}
     else local fr=${__goblin_lset%$'\n'"${__goblin_lbase-}"}
-      [[ $PROMPT == "$fr"$'\n'* ]] && PROMPT=${PROMPT#"$fr"$'\n'}
+      [[ -n $fr ]] && PROMPT=${PROMPT/"$fr"$'\n'/}
     fi
   fi
   __goblin_lset=
   return 0
 }
-__goblin_lfinish() {                   # zle line-finish and TRAPINT: the transient prompt, the goblin is gone before the command
+__goblin_lfinish() {                   # zle line-finish, accept-line, TRAPINT: the transient prompt, the goblin is gone before the command
   emulate -L zsh
   __goblin_lstop none
-  if [[ -n ${__goblin_lset-} && $PROMPT == "$__goblin_lset" ]]; then
-    PROMPT=${__goblin_lbase-}; __goblin_lset=
+  if [[ -n ${__goblin_lset-} ]]; then
+    __goblin_lrestore
     __goblin_rstrip
     zle .reset-prompt; zle -R
   fi
   return 0
 }
+# Wrappers for the two ways a line ends without zle-line-finish running first (or at all): a user's own line-finish
+# hook that fails stops ours, and Ctrl-G (send-break) skips the hook. Not inside a search or a menu selection: there
+# the same prompt goes on, and the goblin stays.
+__goblin_accept() { emulate -L zsh; [[ ${KEYMAP-} == menuselect ]] || __goblin_lfinish; zle .accept-line; }
+__goblin_sbreak() { emulate -L zsh; [[ -n ${__goblin_isr-} || ${KEYMAP-} == (isearch|menuselect) ]] || __goblin_lfinish; zle .send-break; }
+__goblin_isu() { __goblin_isr=1; }                     # zle isearch-update / isearch-exit: is a search running?
+__goblin_ise() { __goblin_isr=; }
 __goblin_lexit() { __goblin_lstop none; }              # zshexit: no zle
 __goblin_ltimer() {                    # the ticker (a subshell): its pid, then a frame number per step until the deadline
   emulate -L zsh
@@ -186,6 +210,8 @@ __goblin_install() {                   # PROMPT, RPROMPT and the ticker for this
   emulate -L zsh
   local m=$__goblin_mood; [[ -n ${__goblin_asleep-} ]] && m=sleepy
   __goblin_compose $m || return 1
+  __goblin_rows $PROMPT
+  (( REPLY + 8 > LINES - 1 )) && return 1                # the prompt itself is too tall for the goblin
   __goblin_lbase=$PROMPT; __goblin_lset=${__goblin_lf[1]}$'\n'$__goblin_lbase; PROMPT=$__goblin_lset
   __goblin_lsize=$COLUMNS:$LINES
   __goblin_rstrip
@@ -222,7 +248,7 @@ __goblin_lline() {                     # zle line-init (zsh runs a Ctrl-C trap a
 __goblin_finit() {                     # init time: ask for the frames of all moods; 0 = cached, 1 = not asked, 2 = asked, nothing
   emulate -L zsh
   # zsh/zle must be loaded: add-zle-hook-widget registers nothing without it (and it is not yet at the first precmd)
-  zmodload zsh/zle zsh/zselect zsh/system 2>/dev/null && autoload -Uz add-zle-hook-widget 2>/dev/null \
+  zmodload zsh/zle zsh/zselect zsh/system zsh/parameter 2>/dev/null && autoload -Uz add-zle-hook-widget 2>/dev/null \
     && (( ${+functions[add-zle-hook-widget]} )) || return 1
   local out; out=$(command goblin status --frames ${1-} </dev/null 2>/dev/null) || return 2
   local -a ol h; ol=("${(@f)out}")
@@ -250,21 +276,26 @@ __goblin_precmd() {
     add-zle-hook-widget line-pre-redraw __goblin_lpre
     add-zle-hook-widget line-finish __goblin_lfinish
     add-zle-hook-widget line-init __goblin_lline
+    add-zle-hook-widget isearch-update __goblin_isu
+    add-zle-hook-widget isearch-exit __goblin_ise
     add-zsh-hook zshexit __goblin_lexit
+    [[ ${widgets[accept-line]-} == builtin ]] && zle -N accept-line __goblin_accept
+    [[ ${widgets[send-break]-} == builtin ]] && zle -N send-break __goblin_sbreak
   fi
+  local show=$want; (( ${#jobstates} )) && show=         # a job that ends at the prompt makes zsh draw the prompt again below
   if [[ -z $__goblin_ran ]]; then                        # empty Enter (or first prompt)
     if [[ -z $__goblin_started ]]; then __goblin_started=1
       __goblin_set "$(command goblin prompt --shell=zsh --no-cmd ${want:+--head} </dev/null 2>/dev/null)"
       __goblin_last=$EPOCHSECONDS; fi
     [[ -n $__goblin_asleep ]] || __goblin_last=$EPOCHSECONDS   # a visibly asleep goblin keeps its idle clock (snort on next command)
-    __goblin_place $want; return $ec; fi
+    __goblin_place $show; return $ec; fi
   local -i ms; (( ms = (EPOCHREALTIME - __goblin_t0) * 1000 ))
   (( ec == 127 )) && __goblin_w1= __goblin_w2=           # Q1
   command goblin record --exit=$ec "--w1=$__goblin_w1" "--w2=$__goblin_w2" --duration=$ms "--tty=$TTY" \
       </dev/null >/dev/null 2>&1 &!
   __goblin_set "$(command goblin prompt --shell=zsh --exit=$ec "--w1=$__goblin_w1" \
       "--w2=$__goblin_w2" ${__goblin_rmrf:+--rmrf} --idle-s=$__goblin_idle "--tty=$TTY" ${want:+--head} </dev/null 2>/dev/null)"
-  __goblin_ran= __goblin_asleep=; __goblin_last=$EPOCHSECONDS; __goblin_place $want
+  __goblin_ran= __goblin_asleep=; __goblin_last=$EPOCHSECONDS; __goblin_place $show
   return $ec
 }
 add-zsh-hook preexec __goblin_preexec
@@ -361,7 +392,8 @@ fi
 if [[ -n ${__GOBLIN_REDRAW-} ]] && ! (( ${+functions[TRAPINT]} )) && __goblin_int_free; then
   TRAPINT() {
     emulate -L zsh
-    zle && __goblin_lfinish                              # the marker __goblin_lfinish is how a re-load finds this trap
+    # not while a search or a menu selection ends: Ctrl-C then leaves the same prompt standing
+    zle && [[ -z ${__goblin_isr-} && ${KEYMAP-} != (isearch|menuselect) ]] && __goblin_lfinish                              # the marker __goblin_lfinish is how a re-load finds this trap
     return $(( 128 + $1 ))                               # the default: abort the line
   }
 fi

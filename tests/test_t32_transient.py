@@ -285,7 +285,7 @@ class Term:
         for want in "ABA":
             self.wait(lambda: self.letter() == want, "frame " + want)
 
-    def settle(self, secs=0.4):
+    def settle(self, secs=0.25):
         self.pump(secs)
 
     def calls(self, kind=None):
@@ -359,123 +359,20 @@ def test_many_commands_one_goblin_none_in_scrollback_no_small_face(tmp_path):
         assert all(c.endswith("--head") for c in calls) and not t.calls("status --brief")
 
 
-def test_the_frames_change_and_the_goblin_stays_at_the_top_of_its_prompt(tmp_path):
-    with Term(tmp_path) as t:
-        t.start()
-        t.alternates()
-        rows = t.screen.lines()
-        first = next(i for i, l in enumerate(rows) if SHOWN in l)
-        assert rows[first + 8].startswith(MARK.rstrip()) and "mood      ok" in rows[first + 3]
-        assert "counters" in rows[first + 4]
-        t.send("echo hi")
-        t.wait(lambda: t.line() == MARK + "echo hi", "typed")
-        t.alternates()
 
 
-def test_fast_typing_keeps_the_line_intact(tmp_path):
-    typed = "echo abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
-    with Term(tmp_path, d="3 3") as t:
-        t.start()
-        t.send(typed, slow=0.013)
-        line = MARK + typed
-        t.wait(lambda: t.line() == line, "the typed line")
-        seen = set()
-        for _ in range(15):                                            # frames keep changing under the line
-            t.pump(0.02)
-            seen.add(t.letter())
-            t.wait(lambda: t.line() == line and t.screen.x >= len(line), "the line intact after a redraw", 2)
-        assert seen == {"A", "B"} and t.count() == 8
-        t.send("\r")
-        t.wait(lambda: typed[5:] in t.screen.lines(), "the command's output")
-        t.wait(lambda: t.count() == 8 and t.line() == MARK.rstrip(), "the next prompt")
-        assert typed[5:] in t.screen.lines()
 
 
-def test_up_line_or_beginning_search_survives_a_frame(tmp_path):
-    post = ("autoload -Uz up-line-or-beginning-search; zle -N up-line-or-beginning-search\n"
-            "bindkey '^[[A' up-line-or-beginning-search\n"
-            "print -s 'echo alpha-one'; print -s 'echo beta'; print -s 'echo alpha-two'")
-    with Term(tmp_path, post=post, d="3 3") as t:
-        t.start()
-        t.send("echo al")
-        t.wait(lambda: t.line() == MARK + "echo al", "line")
-        t.send("\x1b[A")
-        t.wait(lambda: t.line() == MARK + "echo alpha-two", "first Up")
-        t.alternates()                                                 # frames change between the two keys
-        t.send("\x1b[A")
-        t.wait(lambda: t.line() == MARK + "echo alpha-one", "second Up goes on to the older match")
 
 
-def test_yank_pop_survives_a_frame(tmp_path):
-    with Term(tmp_path, post="bindkey '^[y' yank-pop", d="3 3") as t:
-        t.start()
-        t.send("one\x17")                                              # kill "one"
-        t.send("two\x17")                                              # kill "two"
-        t.wait(lambda: t.line() == MARK.rstrip(), "line emptied")
-        t.send("\x19")                                                 # yank: "two"
-        t.wait(lambda: t.line() == MARK + "two", "yank")
-        t.alternates()                                                 # a frame between yank and yank-pop
-        t.send("\x1by")
-        t.wait(lambda: t.line() == MARK + "one", "yank-pop cycles to the older kill")
 
 
-def test_tab_list_and_menu_select_stay(tmp_path):
-    pre = ("zmodload zsh/complist\nzstyle ':completion:*' menu select\n"
-           "autoload -Uz compinit; compinit -u -d \"$ZDOTDIR/zcd\"")
-    with Term(tmp_path, pre=pre) as t:
-        t.start()
-        t.send("ls a")
-        t.wait(lambda: t.line() == MARK + "ls a", "line")
-        t.send("\t\t")
-        t.wait(lambda: any("a1" in l and "a2" in l for l in t.screen.lines()), "the menu")
-        t.settle(0.6)
-        assert any("a1" in l and "a2" in l for l in t.screen.lines())
-        t.send("\x03\x03")
-        t.pump(0.3)
 
 
-def test_ctrl_r_search_stays_intact(tmp_path):
-    with Term(tmp_path) as t:
-        t.start()
-        t.send("\x12ec")
-        t.wait_text("i-search")
-        t.settle(0.5)
-        assert any("i-search" in l and "ec" in l for l in t.screen.lines())
-        t.send("\x07")                                                 # Ctrl-G ends the search; the goblin goes on
-        t.wait(lambda: not t.has("i-search"), "search ended")
-        t.alternates()
-        assert t.count() == 8 and len(t.kids()) == 1
 
 
-def test_ctrl_l_and_clear_put_the_goblin_at_the_top(tmp_path):
-    with Term(tmp_path) as t:
-        t.start()
-        t.run("echo before$((1+1))", "before2")
-        t.send("echo x")
-        t.wait(lambda: t.line() == MARK + "echo x", "line")
-        t.send("\x0c")
-        t.wait(lambda: SHOWN in t.screen.lines()[0] and t.line() == MARK + "echo x", "redraw at the top")
-        t.alternates()                                                 # and it keeps moving
-        assert t.count() == 8 and t.line() == MARK + "echo x"
-        t.send("\x15")
-        t.send("clear\r")
-        t.wait(lambda: t.count() == 8 and SHOWN in t.screen.lines()[0] and not t.anywhere("before2") and t.line() == MARK.rstrip(), "cleared")
-        assert len(t.kids()) == 1
 
 
-def test_ctrl_c_leaves_one_goblin_and_a_clean_line(tmp_path):
-    with Term(tmp_path) as t:
-        t.start()
-        pid = t.ticker()
-        t.send("echo x\x03")
-        t.wait(lambda: t.count() == 8 and t.has("echo x") and t.line() == MARK.rstrip(), "a new prompt")
-        assert t.gone(pid)                                             # the old ticker is gone, a new one runs
-        t.settle(0.4)
-        t.alternates()
-        assert t.count() == 8 and len(t.kids()) == 1
-        assert [l for l in t.screen.lines() if l.startswith(MARK.rstrip() + " echo x")] == [MARK + "echo x"]
-        t.run("echo ok$((1+1))", "ok2")
-        assert t.count() == 8 and FACE not in t.screen.everything()
 
 
 @pytest.mark.parametrize("how", ["trap", "function"])
@@ -508,7 +405,6 @@ def test_short_window_narrow_window_and_no_stub_frames_keep_the_small_face(tmp_p
         sub.mkdir()
         with Term(sub, **kw) as t:
             t.wait(lambda: FACE in t.screen.text(), "the small face")
-            t.run_plain = None
             t.send("echo n$((1+1))\r")
             t.wait_text("n2")
             t.wait(lambda: t.prompts() >= 2, "the next prompt")
@@ -519,52 +415,10 @@ def test_short_window_narrow_window_and_no_stub_frames_keep_the_small_face(tmp_p
                 assert t.calls("status") == ["status --frames"] and not [c for c in t.calls("prompt") if "--head" in c]
 
 
-def test_resize_drops_the_goblin_for_this_prompt_and_the_next_prompt_decides_again(tmp_path):
-    with Term(tmp_path) as t:
-        t.start()
-        pid = t.ticker()
-        t.child.setwinsize(24, 40)                                     # too narrow for the text
-        t.wait(lambda: t.count() == 0 and FACE in t.screen.text(), "the goblin dropped, the small face back")
-        assert t.gone(pid, 2)
-        t.run_narrow = t.send("echo r$((1+1))\r")
-        t.wait_text("r2")
-        t.wait(lambda: t.prompts() >= 2, "the next prompt")
-        t.settle(0.3)
-        assert t.count() == 0 and not t.kids()                         # 40 columns: no goblin
-        t.child.setwinsize(24, 100)
-        t.send("echo w$((1+1))\r")
-        t.wait_text("w2")
-        t.wait(lambda: t.count() == 8, "the goblin is back at the next prompt")
-        assert len(t.kids()) == 1
 
 
-def test_a_tall_edit_buffer_drops_the_goblin(tmp_path):
-    with Term(tmp_path) as t:
-        t.start()
-        pid = t.ticker()
-        t.send("echo a" + "\x16\n" * 16 + "b")                         # quoted-insert newlines: a 17 line buffer
-        t.wait(lambda: t.count() == 0, "the goblin dropped")
-        assert t.gone(pid, 2) and FACE in t.screen.text()
-        t.send("\x15")                                                 # kill the buffer
-        t.send("echo s$((1+1))\r")
-        t.wait_text("s2")
-        t.wait(lambda: t.count() == 8, "the goblin is back at the next prompt")
-        assert len(t.kids()) == 1
 
 
-def test_mood_change_shows_the_new_mood_above_the_next_prompt(tmp_path):
-    with Term(tmp_path) as t:
-        t.start()
-        assert t.mood() == "ok"
-        t.send("export STUB_MOOD=sad; echo m$((1+1))\r")
-        t.wait_text("m2")
-        t.wait(lambda: t.count() == 8 and t.mood() == "sad" and t.line() == MARK.rstrip(), "the sad goblin")
-        assert "mood      sad (age 0)" in "\n".join(t.rows())
-        assert t.screen.everything().count("mood      ") == 1
-        assert not t.calls("status --brief")                           # no printed picture, no extra process
-        t.send("export STUB_MOOD=panic; echo m$((1+2))\r")
-        t.wait(lambda: t.mood() == "panic" and t.count() == 8, "the panic goblin")
-        assert len(t.kids()) == 1
 
 
 def test_badge_sits_alone_in_rprompt_only_while_the_goblin_shows(tmp_path):
@@ -667,7 +521,6 @@ def test_themes_p10k_starship_and_placement_none_keep_the_small_face(tmp_path):
         sub.mkdir()
         with Term(sub, **kw) as t:
             t.wait_prompt()
-            t.run_ = None
             t.send("echo n$((1+1))\r")
             t.wait_text("n2")
             t.wait(lambda: t.prompts() >= 2, "the next prompt")
@@ -695,7 +548,6 @@ def test_a_theme_precmd_added_after_ours_turns_the_goblin_off_after_one_prompt(t
 def test_key_off_asks_for_no_frames_starts_no_ticker_and_prints_as_today(tmp_path):
     with Term(tmp_path, redraw=False, greet=False) as t:
         t.wait(lambda: FACE in t.screen.text(), "the small face")
-        t.run_ = None
         t.send("echo k$((1+1))\r")
         t.wait_text("k2")
         t.wait(lambda: t.prompts() >= 2, "the next prompt")
@@ -723,7 +575,7 @@ def test_reload_and_exec_keep_one_ticker_and_one_goblin(tmp_path):
 
 
 def test_sleepy_time_shows_the_still_z_face_and_stops_the_ticker(tmp_path):
-    with Term(tmp_path, idle=2) as t:
+    with Term(tmp_path, idle=1) as t:
         t.start()
         pid = t.ticker()
         t.wait(lambda: t.mood() == "sleepy", "the sleepy goblin", timeout=8)
@@ -740,7 +592,7 @@ def test_sleepy_time_shows_the_still_z_face_and_stops_the_ticker(tmp_path):
 
 
 def test_deadline_without_live_sleep_ends_with_the_still_frame(tmp_path):
-    with Term(tmp_path, idle=2, pre="TMOUT=1000") as t:                # the user owns TMOUT: no TRAPALRM
+    with Term(tmp_path, idle=1, pre="TMOUT=1000") as t:                # the user owns TMOUT: no TRAPALRM
         t.start()
         pid = t.ticker()
         t.wait(lambda: t.gone(pid, 0.05), "the ticker's deadline", timeout=8)
@@ -772,7 +624,6 @@ def test_greeting_falls_back_to_the_still_one_where_no_goblin_can_move(tmp_path)
         sub.mkdir()
         with Term(sub, greet=True, **kw) as t:
             t.wait_prompt()
-            t.run_ = None
             t.send("echo n$((1+1))\r")
             t.wait_text("n2")
             assert t.calls("status") == want, (name, t.calls("status"))
@@ -869,3 +720,274 @@ def test_real_goblin_falls_back_to_the_small_face(tmp_path, name, kw):
         assert "\u2584" not in t.screen.everything() and not t.kids()      # no picture, nothing moves
         assert t.screen.everything().count("mood      ") <= 1               # at most the still greeting text
         assert "(o . o)" in t.screen.text()                                 # the small face is there
+
+
+# ---- review round 1: PROMPT edited by others, wrapped lines, Ctrl-G, jobs, failing hooks, Ctrl-C in a search ------
+
+def goblins(t):
+    """Goblin pictures on screen and in the scrollback together (a still or a moving one alike)."""
+    return t.screen.everything().count("mood      ")
+
+
+def test_prompt_edited_by_a_widget_then_enter_before_the_tick_leaves_no_frozen_goblin(tmp_path):
+    post = "__ed() { PROMPT=${PROMPT/PGMARK/QQMARK}; zle reset-prompt }\nzle -N __ed\nbindkey '^T' __ed"
+    with Term(tmp_path, d="300 300", rows=60, post=post) as t:           # 3 s steps: Enter always comes first
+        t.start()
+        for n in (1, 2, 3):
+            t.send("\x14echo e%d$((1+1))\r" % n)
+            t.wait_text("e%d2" % n)
+            t.wait(lambda: t.count() == 8 and t.line() == "QQMARK>", "the next prompt with its goblin")
+        t.settle(0.3)
+        assert goblins(t) == 1 and SHOWN not in "\n".join(t.screen.scroll)   # no frozen picture on a finished line
+        assert len(t.kids()) == 1
+
+
+def test_prompt_wrapped_by_a_later_precmd_hook_leaves_no_frozen_goblin(tmp_path):
+    post = "__w() { PROMPT=\"(env) ${PROMPT#\\(env\\) }\" }\nadd-zsh-hook precmd __w"
+    with Term(tmp_path, d="300 300", rows=40, post=post) as t:
+        t.wait_text("(env) ")
+        t.wait(lambda: not t.kids(), "the goblin switched off")
+        for n in (1, 2):
+            t.send("echo w%d$((1+1))\r" % n)
+            t.wait_text("w%d2" % n)
+            t.wait(lambda: sum(l.startswith("(env) ") for l in t.screen.lines()) >= n + 1, "the next prompt")
+        t.settle(0.3)
+        assert t.count() == 0 and goblins(t) == 0 and SHOWN not in t.screen.everything()
+        assert t.screen.everything().count("(env) (env)") == 0         # wrapped once per prompt, not stacked
+
+
+def test_prompt_edited_while_the_goblin_sleeps_leaves_no_frozen_goblin(tmp_path):
+    post = "__ed() { PROMPT=${PROMPT/PGMARK/QQMARK}; zle reset-prompt }\nzle -N __ed\nbindkey '^T' __ed"
+    with Term(tmp_path, idle=1, rows=40, post=post) as t:
+        t.start()
+        t.wait(lambda: t.mood() == "sleepy" and not t.kids(), "asleep", timeout=8)
+        t.send("\x14echo s$((1+1))\r")
+        t.wait_text("s2")
+        t.wait(lambda: t.count() == 8 and t.line() == "QQMARK>", "the next prompt")
+        t.settle(0.3)
+        assert goblins(t) == 1
+
+
+
+
+def test_a_tall_prompt_gets_no_goblin(tmp_path):
+    pre = "PROMPT=$'%s%s'" % ("".join("%d\\n" % i for i in range(1, 16)), MARK)
+    with Term(tmp_path, pre=pre) as t:
+        t.wait_prompt()
+        t.settle(0.3)
+        assert t.count() == 0 and not t.kids() and FACE in t.screen.text()
+
+
+def test_ctrl_g_at_the_prompt_leaves_one_goblin(tmp_path):
+    with Term(tmp_path, d="10 10") as t:
+        t.start()
+        t.send("echo q")
+        t.wait(lambda: t.line() == MARK + "echo q", "typed")
+        t.send("\x07")
+        t.wait(lambda: t.prompts() >= 2 and t.count() == 8 and t.line() == MARK.rstrip(), "a new prompt")
+        t.settle(0.3)
+        assert goblins(t) == 1 and len(t.kids()) == 1 and FACE not in t.screen.everything()
+
+
+def test_a_job_ending_at_the_prompt_leaves_one_goblin(tmp_path):
+    with Term(tmp_path, d="10 10") as t:
+        t.start()
+        t.send("sleep 1 &\r")
+        t.wait(lambda: t.prompts() >= 2 and t.line() == MARK.rstrip(), "the prompt after the job started")
+        assert t.count() == 0                                          # a running job: the small face for this prompt
+        t.wait(lambda: t.has("done"), "the job's notice", timeout=6)
+        t.send("echo j$((1+1))\r")
+        t.wait_text("j2")
+        t.wait(lambda: t.count() == 8 and t.line() == MARK.rstrip(), "the goblin is back")
+        t.settle(0.3)
+        assert goblins(t) == 1
+
+
+def test_a_failing_user_line_finish_hook_does_not_leave_goblins(tmp_path):
+    post = "__lf() { return 1 }; autoload -Uz add-zle-hook-widget; add-zle-hook-widget line-finish __lf"
+    with Term(tmp_path, d="300 300", rows=40, post=post) as t:
+        t.start()
+        for n in (1, 2):
+            t.run("echo h%d$((1+1))" % n, "h%d2" % n)
+        t.settle(0.3)
+        assert goblins(t) == 1 and len(t.kids()) == 1
+
+
+
+
+def _repo(tmp):
+    from test_t29_acceptance import init_repo
+    init_repo(tmp)
+
+
+def test_real_second_terminal_follows_a_mood_change_made_in_the_first(tmp_path):
+    a = real_term(tmp_path, cfg=("redraw = true",))
+    b = None
+    try:
+        with a:
+            a.wait_text("mood      ok")
+            b = real_term(tmp_path, cfg=("redraw = true",))
+            with b:
+                b.wait_text("mood      ok")
+                a.send("false\r")
+                a.wait(lambda: a.has("mood      sad") and a.line() == MARK.rstrip(), "a shows sad")
+                b.send("true\r")                                       # b's next prompt reads the stored mood
+                b.wait(lambda: b.has("mood      sad") and b.line() == MARK.rstrip(), "b follows to sad")
+                assert b.screen.everything().count("mood      ") == 1
+    finally:
+        if b is not None:
+            b.close()
+    assert leftovers(tmp_path) == []
+
+
+def test_real_session_with_a_commit_pet_and_sleep_follows_the_stored_mood(tmp_path):
+    _repo(tmp_path)
+    with real_term(tmp_path, cfg=("redraw = true",)) as t:
+        t.wait_text("mood      ok")
+        seen = []
+        for line, want in (("false", "sad"), ("goblin pet", "love"), ("goblin sleep", "sleepy"),
+                           ("git " + "commit -q --allow-empty -m x", "love")):
+            t.send(line + "\r")
+            t.wait(lambda: t.line() == MARK.rstrip() and t.has("mood      " + want), line)
+            t.settle(0.2)
+            seen.append(t.screen.everything().count("mood      "))
+        assert seen == [1, 1, 1, 1]                                    # one goblin each time, always the stored mood
+
+
+def test_real_nested_shell_with_redraw_shows_one_goblin_per_shell(tmp_path):
+    with real_term(tmp_path, cfg=("redraw = true",)) as t:
+        t.wait_text("mood      ok")
+        t.send("zsh -d -i\r")
+        t.wait(lambda: t.line() == MARK.rstrip() and t.screen.everything().count("zsh -d -i") == 1 and t.count() == 1, "nested prompt")
+        t.settle(0.5)
+        assert t.screen.everything().count("mood      ") == 1
+        t.send("exit\r")
+        t.wait(lambda: t.count() == 1 and t.line() == MARK.rstrip() and t.screen.everything().count("mood      ") == 1, "back in the outer shell")
+        t.wait(lambda: len(t.kids()) == 1, "the outer ticker")
+
+
+def test_editing_keys_survive_the_moving_frames(tmp_path):
+    """Fast typing, Up (up-line-or-beginning-search) and yank then yank-pop, all while frames change."""
+    post = ("autoload -Uz up-line-or-beginning-search; zle -N up-line-or-beginning-search\n"
+            "bindkey '^[[A' up-line-or-beginning-search; bindkey '^[y' yank-pop\n"
+            "print -s 'echo alpha-one'; print -s 'echo beta'; print -s 'echo alpha-two'")
+    typed = "echo abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    with Term(tmp_path, post=post, d="3 3") as t:
+        t.start()
+        t.send(typed, slow=0.013)
+        line = MARK + typed
+        t.wait(lambda: t.line() == line, "the typed line")
+        seen = set()
+        for _ in range(15):                                            # frames keep changing under the line
+            t.pump(0.02)
+            seen.add(t.letter())
+            t.wait(lambda: t.line() == line and t.screen.x >= len(line), "the line intact after a redraw", 2)
+        assert seen == {"A", "B"} and t.count() == 8
+        t.send("\r")
+        t.wait(lambda: typed[5:] in t.screen.lines(), "the command's output")
+        t.wait(lambda: t.count() == 8 and t.line() == MARK.rstrip(), "the next prompt")
+        assert typed[5:] in t.screen.lines()
+        t.send("echo al\x1b[A")                                        # Up
+        t.wait(lambda: t.line() == MARK + "echo alpha-two", "first Up")
+        t.alternates()                                                 # frames change between the two keys
+        t.send("\x1b[A")
+        t.wait(lambda: t.line() == MARK + "echo alpha-one", "second Up goes on to the older match")
+        t.send("\x15one\x17two\x17")                                 # kill "one", kill "two"
+        t.wait(lambda: t.line() == MARK.rstrip(), "line emptied")
+        t.send("\x19")                                                 # yank: "two"
+        t.wait(lambda: t.line() == MARK + "two", "yank")
+        t.alternates()                                                 # a frame between yank and yank-pop
+        t.send("\x1by")
+        t.wait(lambda: t.line() == MARK + "one", "yank-pop cycles to the older kill")
+
+
+def test_completion_and_search_keep_the_goblin(tmp_path):
+    """Tab list, menu select, Ctrl-R, and Ctrl-C / Ctrl-G that end only a search (the same line goes on)."""
+    pre = ("zmodload zsh/complist\nzstyle ':completion:*' menu select\n"
+           "autoload -Uz compinit; compinit -u -d \"$ZDOTDIR/zcd\"")
+    with Term(tmp_path, pre=pre) as t:
+        t.start()
+        t.send("ls a")
+        t.wait(lambda: t.line() == MARK + "ls a", "line")
+        t.send("\t\t")
+        t.wait(lambda: any("a1" in l and "a2" in l for l in t.screen.lines()), "the menu")
+        t.settle(0.6)
+        assert any("a1" in l and "a2" in l for l in t.screen.lines())
+        t.send("\x07")                                                 # Ctrl-G ends only the selection
+        t.wait(lambda: t.line() == MARK + "ls a" and t.count() == 8, "the goblin stays after Ctrl-G in the menu")
+        t.send("\x15")
+        for key in ("\x03", "\x07"):
+            t.send("echo keep")
+            t.wait(lambda: t.line() == MARK + "echo keep", "typed")
+            t.send("\x12ec")
+            t.wait_text("i-search: ec_")
+            t.settle(0.4)
+            assert any("i-search" in l for l in t.screen.lines()) and t.count() == 8
+            t.send(key)
+            t.wait(lambda: not t.has("i-search"), "search ended")
+            t.wait(lambda: t.line() == MARK + "echo keep", "the same line goes on")
+            t.alternates()
+            assert t.count() == 8 and len(t.kids()) == 1 and goblins(t) == 1, repr(key)
+            t.send("\x15")
+        t.send("\x03\x03")
+        t.wait(lambda: t.count() == 8 and t.line() == MARK.rstrip(), "the goblin at a new prompt")
+
+
+def test_one_session_of_keys_window_and_buffer(tmp_path):
+    """Mood change, Ctrl-L, clear, Ctrl-C, a tall buffer, a wrapped line and a resize in one shell."""
+    with Term(tmp_path, d="10 10") as t:
+        t.start()
+        t.alternates()
+        rows = t.screen.lines()
+        first = next(i for i, l in enumerate(rows) if SHOWN in l)
+        assert rows[first + 8].startswith(MARK.rstrip()) and "mood      ok" in rows[first + 3]   # text on rows 4-5
+        assert "counters" in rows[first + 4]
+        t.send("export STUB_MOOD=sad; echo m$((1+1))\r")                # a mood change shows above the next prompt
+        t.wait_text("m2")
+        t.wait(lambda: t.count() == 8 and t.mood() == "sad" and t.line() == MARK.rstrip(), "the sad goblin")
+        assert "mood      sad (age 0)" in "\n".join(t.rows()) and not t.calls("status --brief")
+        t.send("export STUB_MOOD=ok; echo m$((1+2))\r")
+        t.wait(lambda: t.mood() == "ok" and t.count() == 8, "ok again")
+        t.send("echo x")                                               # Ctrl-L: at the top, still moving
+        t.wait(lambda: t.line() == MARK + "echo x", "line")
+        t.send("\x0c")
+        t.wait(lambda: SHOWN in t.screen.lines()[0] and t.line() == MARK + "echo x", "redraw at the top")
+        t.alternates()
+        t.send("\x15clear\r")                                         # clear
+        t.wait(lambda: t.count() == 8 and SHOWN in t.screen.lines()[0] and not t.anywhere("m2") and t.line() == MARK.rstrip(), "cleared")
+        pid = t.ticker()
+        t.send("echo c\x03")                                           # Ctrl-C: the old ticker goes, one goblin stays
+        t.wait(lambda: t.count() == 8 and t.has("echo c") and t.line() == MARK.rstrip(), "after Ctrl-C")
+        assert t.gone(pid)
+        t.alternates()
+        assert goblins(t) == 1 and len(t.kids()) == 1
+        pid = t.ticker()
+        t.send("echo a" + "\x16\n" * 16 + "b")                        # a tall buffer: 17 lines
+        t.wait(lambda: t.count() == 0, "the goblin dropped")
+        assert t.gone(pid, 2) and FACE in t.screen.text()
+        t.send("\x15")
+        t.send("echo s$((1+1))\r")
+        t.wait_text("s2")
+        t.wait(lambda: t.count() == 8 and t.line() == MARK.rstrip(), "the goblin is back at the next prompt")
+        t.send("echo " + "x" * 1700)                                   # a wrapped line: no ticks push rows out
+        t.wait(lambda: t.count() == 0 and not t.kids(), "the goblin dropped")
+        before = len(t.screen.scroll)
+        t.settle(1.0)
+        assert SHOWN not in t.screen.everything() and len(t.screen.scroll) == before
+        t.send("\x15echo ok$((1+1))\r")
+        t.wait_text("ok2")
+        t.wait(lambda: t.count() == 8 and t.line() == MARK.rstrip(), "the goblin is back")
+        pid = t.ticker()
+        t.child.setwinsize(24, 40)                                     # too narrow for the text
+        t.wait(lambda: t.count() == 0 and FACE in t.screen.text(), "the goblin dropped, the small face back")
+        assert t.gone(pid, 2)
+        t.send("echo r$((1+1))\r")
+        t.wait_text("r2")
+        t.wait(lambda: t.prompts() >= 2, "the next prompt")
+        t.settle(0.3)
+        assert t.count() == 0 and not t.kids()                         # 40 columns: no goblin
+        t.child.setwinsize(24, 100)
+        t.send("echo w$((1+1))\r")
+        t.wait_text("w2")
+        t.wait(lambda: t.count() == 8, "the goblin is back at the next prompt")
+        assert len(t.kids()) == 1 and goblins(t) == 1

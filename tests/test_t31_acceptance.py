@@ -140,8 +140,7 @@ def test_real_source_and_exec_while_it_moves(tmp_path):
     with real(tmp_path) as t:
         t.wait_text("mood      ok")
         t.send("source %s\r" % t.rc)
-        t.settle(1.0)
-        assert len(t.kids()) == 1 and t.pictures() == 1
+        t.wait(lambda: len(t.kids()) == 1 and t.pictures() == 1 and t.line() == MARK.rstrip(), "the goblin after source", 10)
         t.send("exec zsh -d -i\r")
         t.settle(1.0)
         t.run("echo ex$((1+1))", "ex2")

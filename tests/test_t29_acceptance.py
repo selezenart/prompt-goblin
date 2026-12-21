@@ -107,10 +107,9 @@ def test_new_terminal_after_sad_writes_one_mood_event_and_a_fresh_one_writes_non
     assert leftovers(tmp_path) == []
 
 
-@pytest.mark.parametrize("shell,how", [(sh, "narrow") for sh in PRINTED])     # zsh: test_t32_transient (real fallbacks)
-def test_fallbacks_draw_one_text_picture_without_cells(tmp_path, shell, how):
-    extra = {"NO_COLOR": "1"} if how == "no_color" else None
-    t = Real(tmp_path, shell, extra=extra, dim=(24, 20) if how == "narrow" else (24, 200))
+@pytest.mark.parametrize("shell", PRINTED)         # zsh: test_t32_transient (real fallbacks)
+def test_fallbacks_draw_one_text_picture_without_cells(tmp_path, shell):
+    t = Real(tmp_path, shell, dim=(24, 20))
     try:
         out = t.cmd_out("false")
         assert moods(out) == ["sad"] and "\u2584" not in out and "Traceback" not in out
