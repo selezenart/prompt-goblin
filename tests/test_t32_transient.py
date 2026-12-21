@@ -250,6 +250,24 @@ class Term:
             self.child.send(k)
             self.pump(slow)
 
+    def press(self, key, done, what="the key's effect"):
+        """Send `key` and wait for `done()`. A Ctrl-C that lands inside the ticker's own handler is lost (zsh runs the trap
+        there and an abort ends only the handler), so, as a user would, press again after a second."""
+        for _ in range(6):
+            self.send(key)
+            end = time.time() + 1.5
+            while time.time() < end:
+                if done():
+                    return
+                self.pump()
+        self.wait(done, what, 3)
+
+    def abort(self, text, key="\x03"):
+        """Type `text`, wait until it is on the line, then Ctrl-C it (the tty drops unread input at a signal)."""
+        self.send(text)
+        self.wait(lambda: self.line() == MARK + text, "the typed text before the key")
+        self.press(key, lambda: self.line() != MARK + text, "the line aborted by %r" % key)
+
     def run(self, line, expect):
         """Type a line, Enter, wait for its output and the next prompt with a goblin above it."""
         self.send(line + "\r")
@@ -343,7 +361,7 @@ def test_many_commands_one_goblin_none_in_scrollback_no_small_face(tmp_path):
         t.run("seq 1 40", "40")                                        # pushes lines into the scrollback
         for n in range(6):
             t.run("echo n%d$((1+1))" % n, "n%d2" % n)
-        t.send("echo abc\x03")                                         # Ctrl-C at the prompt
+        t.abort("echo abc")                                         # Ctrl-C at the prompt
         t.wait(lambda: t.count() == 8 and t.line() == MARK.rstrip() and t.has("abc"), "prompt after Ctrl-C")
         t.settle(0.4)
         assert t.screen.scrolled > 20                                  # lines did leave the screen
@@ -365,9 +383,14 @@ def test_ctrl_c_with_the_users_own_int_handler(tmp_path, how):
            else "TRAPINT() { print -r -- INT >> $ZDOTDIR/int.log; return $(( 128 + $1 )) }")
     with Term(tmp_path, pre=pre) as t:
         t.start()
-        t.send("echo x\x03")
+        t.send("echo x")
+        t.wait(lambda: t.line() == MARK + "echo x", "typed")
+        t.send("\x03")
         t.wait(lambda: (tmp_path / "zdot" / "int.log").exists(), "the user's handler")
         if how == "function":                                          # returns 128+sig: the line is aborted
+            t.pump(1.0)
+            if t.line() == MARK + "echo x":                            # the key landed in our tick handler, where zsh gives a
+                t.send("\x03")                                         # user's trap no way to abort: press again, as a user would
             t.wait(lambda: t.line() == MARK.rstrip() and t.has("echo x"), "a new prompt")
         else:                                                          # a plain trap swallows Ctrl-C: zsh's own rule
             t.send("\x15")
@@ -439,7 +462,7 @@ def test_strict_rc_set_u_and_set_e(tmp_path):
         t.send("\r")
         t.wait(lambda: "strict" in t.screen.lines(), "the output")
         t.wait(lambda: t.count() == 8 and t.line() == MARK.rstrip(), "next prompt")
-        t.send("echo c\x03")
+        t.abort("echo c")
         t.wait(lambda: t.count() == 8 and t.has("echo c"), "after Ctrl-C")
         t.send("\r")
         t.wait(lambda: t.count() == 8 and t.prompts() >= 4, "after an empty Enter")
@@ -672,7 +695,7 @@ def test_real_goblin_session_moves_follows_the_mood_and_leaves_nothing(tmp_path)
             t.send("seq 1 60\r")                                       # pushes lines into the scrollback
             t.wait(lambda: t.has("60") and t.count() == 1 and t.line() == MARK.rstrip(), "scrolled, new prompt")
             t.settle(0.3)
-            t.send("echo x\x03")
+            t.abort("echo x")
             t.wait(lambda: t.line() == MARK.rstrip() and t.has("echo x"), "after Ctrl-C")
             t.settle(0.4)
             assert t.screen.everything().count("mood      ") == 1       # one goblin, none in the scrollback
@@ -896,20 +919,20 @@ def test_completion_and_search_keep_the_goblin(tmp_path):
             t.send("\x12ec")
             t.wait_text("i-search: ec_")
             t.settle(0.4)
-            assert any("i-search" in l for l in t.screen.lines()) and t.count() == 8
-            t.send(key)
-            t.wait(lambda: not t.has("i-search"), "search ended")
+            t.wait(lambda: any("i-search" in l for l in t.screen.lines()) and t.count() == 8, "the search with the goblin")
+            t.press(key, lambda: not t.has("i-search"), "search ended by %r" % key)
             t.wait(lambda: t.line() == MARK + "echo keep", "the same line goes on")
             t.alternates()
             assert t.count() == 8 and len(t.kids()) == 1 and goblins(t) == 1, repr(key)
             t.send("\x15")
-        t.send("\x03\x03")
-        t.wait(lambda: t.count() == 8 and t.line() == MARK.rstrip(), "the goblin at a new prompt")
+        t.press("\x03", lambda: t.prompts() >= 2 and t.count() == 8 and t.line() == MARK.rstrip(), "the goblin at a new prompt")
 
 
 def test_one_session_of_keys_window_and_buffer(tmp_path):
     """Mood change, Ctrl-L, clear, Ctrl-C, a tall buffer, a wrapped line and a resize in one shell."""
-    with Term(tmp_path, d="10 10") as t:
+    tall = ("__tall() { BUFFER=$'%s'; CURSOR=$#BUFFER; zle redisplay }\n"
+            "zle -N __tall; bindkey '^T' __tall") % ("\\n".join(["echo a"] * 17))
+    with Term(tmp_path, d="10 10", post=tall) as t:
         t.start()
         t.alternates()
         rows = t.screen.lines()
@@ -930,15 +953,15 @@ def test_one_session_of_keys_window_and_buffer(tmp_path):
         t.send("\x15clear\r")                                         # clear
         t.wait(lambda: t.count() == 8 and SHOWN in t.screen.lines()[0] and not t.anywhere("m2") and t.line() == MARK.rstrip(), "cleared")
         pid = t.ticker()
-        t.send("echo c\x03")                                           # Ctrl-C: the old ticker goes, one goblin stays
+        t.abort("echo c")                                           # Ctrl-C: the old ticker goes, one goblin stays
         t.wait(lambda: t.count() == 8 and t.has("echo c") and t.line() == MARK.rstrip(), "after Ctrl-C")
         assert t.gone(pid)
         t.alternates()
         assert goblins(t) == 1 and len(t.kids()) == 1
         pid = t.ticker()
-        t.send("echo a" + "\x16\n" * 16 + "b")                        # a tall buffer: 17 lines
+        t.send("\x14")                                                 # a widget fills the buffer with 17 lines
         t.wait(lambda: t.count() == 0, "the goblin dropped")
-        assert t.gone(pid, 2) and FACE in t.screen.text()
+        t.wait(lambda: t.gone(pid, 0.05) and FACE in t.screen.text(), "the small face after the drop", 4)
         t.send("\x15")
         t.send("echo s$((1+1))\r")
         t.wait_text("s2")
@@ -996,23 +1019,20 @@ def test_a_search_ended_by_ctrl_c_does_not_hide_later_ctrl_c_and_ctrl_g(tmp_path
             t.wait(lambda: t.line() == MARK + "echo keep", "typed")
             t.send("\x12ec")
             t.wait_text("i-search: ec_")
-            t.send("\x03")                                             # ends only the search
-            t.wait(lambda: not t.has("i-search") and t.line() == MARK + "echo keep", "search ended")
+            t.press("\x03", lambda: not t.has("i-search") and t.line() == MARK + "echo keep", "search ended")   # ends only the search
             t.settle(0.3)
-            t.send(keys)                                               # now a real abort
-            t.wait(lambda: t.prompts() >= 2 + n and t.line() == MARK.rstrip() and t.count() == 8, "a new prompt")
+            t.press(keys, lambda: t.prompts() >= 2 + n and t.line() == MARK.rstrip() and t.count() == 8, "a new prompt")
             t.settle(0.3)
             assert goblins(t) == 1, repr(keys)
         t.send("echo keep")                                            # and at the next prompt after a search
         t.wait(lambda: t.line() == MARK + "echo keep", "typed")
         t.send("\x12ec")
         t.wait_text("i-search: ec_")
-        t.send("\x03")
-        t.wait(lambda: not t.has("i-search"), "search ended")
+        t.press("\x03", lambda: not t.has("i-search"), "search ended")
         t.settle(0.3)
         t.send("\r")
         t.wait(lambda: t.count() == 8 and t.line() == MARK.rstrip(), "prompt")
-        t.send("echo more\x03")
+        t.abort("echo more")
         t.wait(lambda: t.line() == MARK.rstrip() and t.has("echo more") and t.count() == 8, "after Ctrl-C")
         t.settle(0.3)
         assert goblins(t) == 1
@@ -1040,7 +1060,7 @@ def test_widgets_wrapped_by_a_plugin_before_us_still_give_one_goblin(tmp_path):
             t.send("source %s\r" % t.rc)
             t.wait(lambda: t.count() == 8 and t.line() == MARK.rstrip() and t.has("source"), "after the re-load")
             t.settle(0.5)
-        t.send("echo r\x07")
+        t.abort("echo r", "\x07")
         t.wait(lambda: t.count() == 8 and t.line() == MARK.rstrip() and t.has("echo r"), "after Ctrl-G")
         t.run("echo z$((1+1))", "z2")
         t.settle(0.3)
@@ -1068,3 +1088,111 @@ def test_a_stopped_job_does_not_hide_the_goblin(tmp_path):
         t.send("kill -9 %1; wait; echo k$((1+1))\r")
         t.wait_text("k2")
         t.wait(lambda: t.count() == 8 and t.line() == MARK.rstrip(), "the next prompt")
+
+
+# ---- review round 3: Enter must always run the user's command; wrapping decided from the widget, not markers ------
+
+def test_a_user_accept_line_that_needs_extended_glob_still_runs_the_line(tmp_path):
+    pre = ("zmodload zsh/zle\nsetopt extended_glob\n"
+           "__ua() { [[ ABC == (#i)abc ]] && zle .accept-line }\nzle -N accept-line __ua")
+    with Term(tmp_path, d="300 300", pre=pre) as t:
+        t.start()
+        t.run("echo ea$((1+1))", "ea2")                                # our wrapper must not change the user's options
+        t.run("echo eb$((1+1))", "eb2")
+        assert goblins(t) == 1
+
+
+SELF_GUARD = ("zmodload zsh/zle zsh/zleparameter\n"
+              "__a() { print -r -- A >> \"$ZDOTDIR/a.log\"; zle orig-al }\n"
+              "[[ ${widgets[accept-line]-} == user:__a ]] || { zle -A accept-line orig-al; zle -N accept-line __a }")
+
+
+def test_a_self_guarding_user_wrap_survives_source_without_recursion(tmp_path):
+    log = tmp_path / "zdot" / "a.log"
+    with Term(tmp_path, d="300 300", pre=SELF_GUARD) as t:
+        t.start()
+        for _ in range(2):
+            t.send("source %s\r" % t.rc)
+            t.wait(lambda: t.count() == 8 and t.line() == MARK.rstrip() and t.has("source"), "after the re-load")
+            t.settle(0.4)
+        before = len(log.read_text().split()) if log.exists() else 0
+        t.run("echo sg$((1+1))", "sg2")
+        assert len(log.read_text().split()) - before == 1               # the user's widget ran once per Enter
+        assert not t.anywhere("recursion") and not t.anywhere("job table") and goblins(t) == 1
+
+
+def test_a_reload_that_replaces_the_widget_is_wrapped_again(tmp_path):
+    pre = ("zmodload zsh/zle\n__mine() { zle .send-break }\nzle -N send-break __mine\n"
+           "__lf() { return 1 }; autoload -Uz add-zle-hook-widget; add-zle-hook-widget line-finish __lf\n"
+           "__ma() { zle .accept-line }\nzle -N accept-line __ma")
+    with Term(tmp_path, d="300 300", rows=40, pre=pre) as t:
+        t.start()
+        for _ in range(2):
+            t.send("source %s\r" % t.rc)                                # the rc replaces both widgets again
+            t.wait(lambda: t.count() == 8 and t.line() == MARK.rstrip() and t.has("source"), "after the re-load")
+            t.settle(0.4)
+        t.abort("echo g", "\x07")
+        t.wait(lambda: t.count() == 8 and t.line() == MARK.rstrip(), "a new prompt after Ctrl-G")
+        t.run("echo rl$((1+1))", "rl2")                                 # Enter with the failing hook: one goblin
+        t.settle(0.3)
+        assert goblins(t) == 1
+
+
+def test_all_export_and_exec_zsh_still_wrap(tmp_path):
+    with Term(tmp_path, d="300 300", rows=40, pre="setopt all_export") as t:
+        t.start()
+        t.send("exec zsh -d -i\r")
+        t.wait(lambda: t.count() == 8 and t.line() == MARK.rstrip() and t.has("exec zsh"), "the new shell")
+        t.settle(0.5)
+        t.abort("echo g", "\x07")
+        t.wait(lambda: t.count() == 8 and t.line() == MARK.rstrip() and t.prompts() >= 2, "a new prompt after Ctrl-G")
+        t.settle(0.3)
+        assert goblins(t) == 1
+
+
+def test_a_stopped_job_before_a_running_one_still_hides_the_goblin(tmp_path):
+    with Term(tmp_path, d="10 10") as t:
+        t.start()
+        t.send("sleep 60\r")
+        t.wait(lambda: t.count() == 0, "the command runs")
+        t.settle(0.3)
+        t.send("\x1a")                                                 # a stopped job first in the list
+        t.wait(lambda: t.count() == 8 and t.line() == MARK.rstrip(), "the prompt after the stop")
+        t.send("sleep 1.5 &\r")                                        # then a running one
+        t.wait(lambda: t.count() == 0 and t.line() == MARK.rstrip(), "the small face while a job runs")
+        t.wait(lambda: t.has("done"), "the job's notice", timeout=6)
+        t.send("kill -9 %1; echo k$((1+1))\r")
+        t.wait_text("k2")
+        t.wait(lambda: t.count() == 8 and t.line() == MARK.rstrip(), "the goblin is back")
+        t.settle(0.3)
+        assert goblins(t) == 1
+
+
+@pytest.mark.parametrize("breakage", ["return 1", "eval 'print ${(}bad}'"])
+def test_enter_runs_the_command_once_even_if_our_transient_fails(tmp_path, breakage):
+    ran = tmp_path / "zdot" / "ran.log"
+    post = "__goblin_lfinish() { %s }" % breakage
+    with Term(tmp_path, d="300 300", post=post) as t:
+        t.start()
+        t.send("print -r -- RAN >> \"$ZDOTDIR/ran.log\"; echo en$((1+1))\r")
+        t.wait_text("en2")
+        t.wait(lambda: t.prompts() >= 2 and t.line() == MARK.rstrip(), "the next prompt")
+        assert ran.read_text().split() == ["RAN"]                      # exactly once
+        t.abort("echo q", "\x07")                                      # Ctrl-G through a failing transient: a new prompt
+        t.wait(lambda: t.prompts() >= 3 and t.line() == MARK.rstrip(), "a new prompt after Ctrl-G")
+
+
+def test_search_ctrl_c_needs_no_timing_even_with_a_delay_between_the_two_trap_runs(tmp_path):
+    post = "functions[TRAPINT]=${functions[TRAPINT]/'return $(('/'sleep 0.4; return $(('}"
+    with Term(tmp_path, d="10 10", post=post) as t:
+        t.start()
+        t.send("echo keep")
+        t.wait(lambda: t.line() == MARK + "echo keep", "typed")
+        t.send("\x12ec")
+        t.wait_text("i-search: ec_")
+        t.press("\x03", lambda: not t.has("i-search") and t.line() == MARK + "echo keep", "search ended")
+        t.settle(1.2)
+        assert t.count() == 8 and goblins(t) == 1                      # the goblin is still there
+        t.press("\x03", lambda: t.prompts() >= 2 and t.line() == MARK.rstrip() and t.count() == 8, "a new prompt")
+        t.settle(1.2)
+        assert goblins(t) == 1
