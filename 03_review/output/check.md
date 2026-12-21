@@ -1,1 +1,1 @@
-fail: round 21, T32a fix round 3, CHANGES NEEDED (2 blockers, 1 should-fix, 3 notes); see review.md
+fail: round 21, T32a simpler version, CHANGES NEEDED (1 blocker, 2 should-fix, 4 notes); zsh crash by injected SIGALRM, none by Ctrl-C; see review.md
