@@ -87,26 +87,35 @@ __goblin_lstop() {                     # $1 = still | base | none; idempotent, s
   elif [[ ${1-} != still ]]; then __goblin_lset=; fi
   return 0
 }
-__goblin_ltick() {                     # zle widget, called by `zle -F` with the fd
+__goblin_ltick() {                     # plain `zle -F` handler (not a widget: LASTWIDGET and zle's "last command" stay)
   emulate -L zsh
   local l
   [[ ${1-} == $__goblin_lfd && -n ${__goblin_lfd-} ]] || return 0
   if ! read -r -u $1 l 2>/dev/null; then __goblin_lstop still eof; return 0; fi
-  if [[ $PROMPT != "$__goblin_lset" ]]; then __goblin_lset=; __goblin_lstop leave; return 0; fi
+  if [[ $PROMPT != "$__goblin_lset" ]]; then          # someone else changed PROMPT: if only edited, drop our frame
+    local old=$PROMPT; __goblin_lrestore; __goblin_lstop none
+    [[ $PROMPT == "$old" ]] || zle reset-prompt
+    return 0
+  fi
   if [[ $COLUMNS:$LINES != "$__goblin_lsize" ]]; then
     if (( COLUMNS >= ${__goblin_lwidth:-0} )); then __goblin_lstop still; else __goblin_lstop base; fi
     return 0
   fi
   [[ $l == <-> && -n ${__goblin_lf[l]-} ]] || return 0
-  # our own widget becomes LASTWIDGET after each run: remember the last widget the user's keys ran
-  [[ ${LASTWIDGET-} == __goblin_ltick ]] || __goblin_llw=${LASTWIDGET-}
   [[ ${__goblin_llw-} == *(complet|menu|list-choices|expand-or|expand-word|_main_complete)* ]] && return 0
   __goblin_lset=${__goblin_lf[l]}$'\n'$__goblin_lbase; PROMPT=$__goblin_lset
   zle reset-prompt
   return 0
 }
-__goblin_lrestore() {                  # PROMPT back to the user's own, if it is still our value
-  [[ -n ${__goblin_lset-} && $PROMPT == "$__goblin_lset" ]] && PROMPT=${__goblin_lbase-}
+__goblin_lpre() { emulate -L zsh; __goblin_llw=${LASTWIDGET-}; }       # line-pre-redraw: the last widget a key ran (handlers do not set it)
+__goblin_lrestore() {                  # PROMPT back to the user's own; our frame is also cut out of an edited PROMPT
+  emulate -L zsh
+  if [[ -n ${__goblin_lset-} ]]; then
+    if [[ $PROMPT == "$__goblin_lset" ]]; then PROMPT=${__goblin_lbase-}
+    else local fr=${__goblin_lset%$'\n'"${__goblin_lbase-}"}
+      [[ $PROMPT == "$fr"$'\n'* ]] && PROMPT=${PROMPT#"$fr"$'\n'}
+    fi
+  fi
   __goblin_lset=
   return 0
 }
@@ -127,6 +136,7 @@ __goblin_linit() {                     # init time: ask for the frames; the stil
   emulate -L zsh
   [[ -o promptpercent ]] && zmodload zsh/zselect zsh/system 2>/dev/null \
     && autoload -Uz add-zle-hook-widget 2>/dev/null && (( ${+functions[add-zle-hook-widget]} )) || return 1
+  [[ -o multibyte && ${#${:-$'\xe2\x96\x84'}} == 1 ]] || return 1      # a locale where the half block is one column
   local out; out=$(command goblin status --brief --wake --live --cols=$COLUMNS --lines=$LINES </dev/null 2>/dev/null) || return 1
   local -a ol; ol=("${(@f)out}")
   [[ $ol[1] == pglive\ <->\ <->* ]] || return 1
@@ -149,8 +159,8 @@ __goblin_lstart() {                    # first prompt only
   exec {fd}< <(__goblin_ltimer $dl $__goblin_ld) || return 0
   if ! read -r -t 2 -u $fd pid 2>/dev/null || [[ $pid != <-> ]]; then exec {fd}<&-; return 0; fi
   __goblin_lfd=$fd; __goblin_lpid=$pid
-  zle -N __goblin_ltick
-  zle -F -w $fd __goblin_ltick
+  zle -F $fd __goblin_ltick
+  add-zle-hook-widget line-pre-redraw __goblin_lpre
   add-zle-hook-widget line-finish __goblin_lline
   add-zsh-hook zshexit __goblin_lexit
   return 0

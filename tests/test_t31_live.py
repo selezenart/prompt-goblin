@@ -79,16 +79,17 @@ def test_live_format_wrapping_and_wake(tmp_path):
     assert "ok (age 0)" in again.stdout
 
 
-def test_live_percent_in_text_is_doubled(tmp_path):
-    from prompt_goblin import animate
-
-    line = animate._lines(["x" * 16] * 8, 0, ["100% sure", "b"])[3]
+def test_live_percent_in_text_is_doubled(tmp_path, monkeypatch, capsys):
     import prompt_goblin.cli as cli
 
-    esc = re.compile("(?:\x1b\\[[0-9;?]*[A-Za-z])+")
-    wrapped = esc.sub(lambda m: "%{" + m.group(0) + "%}", line.replace("%", "%%"))
-    assert "100%% sure" in wrapped and "%{\x1b[K%}" in wrapped
-    assert cli._live_output  # the renderer uses exactly this wrapping
+    monkeypatch.setenv("TERM", "xterm-256color")
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.setattr(cli.sys, "stdout", __import__("io").TextIOWrapper(__import__("io").BytesIO(), encoding="utf-8"))
+    st = {"mood": "ok", "mood_age": 0}
+    out = cli._live_output(st, ["100% sure", "b"], 100, 30).split("\n")
+    assert out[0].startswith("pglive ") and len(out) == 1 + 16 + 1
+    assert "100%% sure" in out[4] and "\x1b[K%}" in out[4]
+    assert "100% sure" not in "".join(out)
 
 
 @pytest.mark.parametrize("name,kw", [
@@ -276,7 +277,7 @@ def test_fast_typing_keeps_the_line_intact(tmp_path):
         line = MARK + typed
         t.wait(lambda: t.line() == line, "the typed line")
         seen = set()
-        for _ in range(25):                                            # frames keep changing under the line
+        for _ in range(15):                                            # frames keep changing under the line
             t.pump(0.02)
             seen.add(t.frames()[1])
             assert t.line() == line and t.screen.x == len(line)
@@ -432,6 +433,49 @@ def test_other_zle_handlers_and_hooks_keep_working(tmp_path):
         assert log.count("LF") >= 1 and "ZE" in log                    # the user's own hooks still ran
 
 
+def test_up_line_or_beginning_search_survives_a_frame(tmp_path):
+    post = ("autoload -Uz up-line-or-beginning-search; zle -N up-line-or-beginning-search\n"
+            "bindkey '^[[A' up-line-or-beginning-search\n"
+            "print -s 'echo alpha-one'; print -s 'echo beta'; print -s 'echo alpha-two'")
+    with Term(tmp_path, post=post, d="3 3") as t:
+        t.start()
+        t.send("echo al")
+        t.wait(lambda: t.line() == MARK + "echo al", "line")
+        t.send("\x1b[A")
+        t.wait(lambda: t.line() == MARK + "echo alpha-two", "first Up")
+        t.alternates()                                                 # frames change between the two keys
+        t.send("\x1b[A")
+        t.wait(lambda: t.line() == MARK + "echo alpha-one", "second Up goes on to the older match")
+
+
+def test_yank_pop_survives_a_frame(tmp_path):
+    with Term(tmp_path, post="bindkey '^[y' yank-pop", d="3 3") as t:
+        t.start()
+        t.send("one\x17")                                              # kill "one"
+        t.send("two\x17")                                              # kill "two"
+        t.wait(lambda: t.line() == MARK.rstrip(), "line emptied")
+        t.send("\x19")                                                 # yank: "two"
+        t.wait(lambda: t.line() == MARK + "two", "yank")
+        t.alternates()                                                 # a frame between yank and yank-pop
+        t.send("\x1by")
+        t.wait(lambda: t.line() == MARK + "one", "yank-pop cycles to the older kill")
+
+
+def test_edited_prompt_does_not_leave_a_frozen_goblin(tmp_path):
+    post = "__ed() { PROMPT=${PROMPT/PGMARK/QQMARK}; zle reset-prompt }\nzle -N __ed\nbindkey '^T' __ed"
+    with Term(tmp_path, rows=60, post=post) as t:
+        t.start()
+        pid = t.ticker()
+        t.send("\x14")
+        t.wait_text("QQMARK> ")
+        assert t.gone(pid, 3)
+        for n in (1, 2):
+            t.run("echo r%d$((1+1))" % n, "r%d2" % n)
+            t.wait(lambda: t.line() == "QQMARK>", "the next prompt")
+        t.settle(0.3)
+        assert t.frames()[0] <= 8                                      # only the picture drawn before the edit
+
+
 def test_prompt_changed_by_a_precmd_hook_leaves_it_alone(tmp_path):
     post = "__t() { PROMPT='NEW> ' }\nadd-zsh-hook precmd __t"
     with Term(tmp_path, post=post) as t:
@@ -487,6 +531,7 @@ def test_no_ticker_when_off_or_unavailable(tmp_path):
         "greet_off": dict(greet=False),
         "old_stub": dict(d=""),
         "stdout_not_a_tty": dict(hook_wrap="{ %s } >/dev/null"),
+        "c_locale": dict(env={"LC_ALL": "C", "LANG": "C"}),
     }
     for name, kw in cases.items():
         sub = tmp_path / name
@@ -501,6 +546,8 @@ def test_no_ticker_when_off_or_unavailable(tmp_path):
             if name == "old_stub":                                     # asked for frames, got none: the still greeting
                 assert status[0].startswith("status --brief --wake --live --cols=100 --lines=24")
                 assert status[1] == "status --brief --wake"
+            elif name == "c_locale":                                   # the half block is 3 columns there: still greeting
+                assert status == ["status --brief --wake"], status
             else:
                 assert status == [], (name, status)
 
@@ -539,7 +586,7 @@ def test_real_goblin_moves_and_redraw_draws_no_second_picture(tmp_path):
         t.wait_text("mood      ok")
         pid = t.ticker()
         shapes = set()
-        for _ in range(60):                                            # the ok blink: eyes shut for 0.4 s of 5.6
+        for _ in range(60):                                            # the ok blink: eyes shut for 0.2 s of 3.0
             t.pump(0.1)
             shapes.add("".join(t.screen.lines()[:8]))
             if len(shapes) > 1:

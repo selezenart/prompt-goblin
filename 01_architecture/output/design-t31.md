@@ -33,7 +33,7 @@ mood changes from other terminals while it moves; new art; any change with `gree
 ## 2. Mechanism
 
 1. **Renderer: `goblin status --brief --wake --live --cols=N --lines=N`** (one process at init, in `$(...)`; it never
-   touches the terminal). Wakes as T29. If it can animate, prints: line 1 `pglive <d1> <d2>...` (each loop step of
+   touches the terminal). Wakes as T29. If it can animate, prints: line 1 `pglive <width> <d1> <d2>...` (each loop step of
    `animate.MOVES[mood]` in hundredths of a second, ticks x 20); then 8 lines per step, the block of `animate._block`
    without the final newline, every escape wrapped in `%{...%}` and `%` doubled, so zle counts widths right.
    Otherwise prints nothing. Animates only if: `sprites.color_level(env)` > 0 and config `color` true, the

@@ -357,8 +357,9 @@ def test_real_new_terminal_greets_ok_after_a_stored_sad(tmp_path, shell):
     t = Real(tmp_path, shell, redraw=True, greet=True)
     try:
         assert pics(t.first, "ok") == 1 and pics(t.first, "sad") == 0     # one greeting, fresh mood
-        t.cmd_out("true")                      # T31: in zsh the moving greeting redraws until the first command,
-        if shell == "zsh": t.child.expect_exact(MARK)  # and Enter prints the prompt twice: take the second one too
+        if shell == "zsh":                     # T31: the moving greeting redraws until the first command,
+            t.cmd_out("true")                  # and Enter prints the prompt twice: take the second one too
+            t.child.expect_exact(MARK)
         assert pics(t.cmd_out("true")) == 0                               # the seed was ok: nothing to redraw
     finally:
         t.close()
