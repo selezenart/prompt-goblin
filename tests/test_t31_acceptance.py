@@ -189,7 +189,7 @@ def test_real_ctrl_c_empty_enter_and_resize_leave_no_ticker(tmp_path):
                 t.wait_text("q2")
                 t.wait(lambda: t.line() == MARK.rstrip(), "the next prompt")
                 t.wait(lambda: len(t.kids()) == 1, "the short `record` job ended: only the ticker is left", 3)
-                assert t.pictures() == 2                               # the still one above the aborted line and the new one
+                assert t.pictures() == 1                               # the old one was wiped: only the new one
                 continue
             t.run("echo q$((1+1))", "q2")
             t.wait(lambda: len(t.kids()) == 1, "the short `record` job ended: only the ticker is left", 3)

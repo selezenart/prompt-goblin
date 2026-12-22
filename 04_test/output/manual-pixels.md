@@ -32,3 +32,7 @@ Not looked at yet: the wake-up greeting in a new window (needs the installed ver
 ## T32b: goblin above the current prompt (2026-12-22)
 The owner got the trial commands for the repo version and the list of what to expect, and answered "Push and open PR". No details
 of the look were given. Not looked at: Linux, tmux, real zsh plugins.
+
+## T33: Ctrl-C takes the old goblin away (2026-12-22)
+First look: the old goblins were still there, because the window ran the installed (older) version. After the branch version was
+installed with pipx, in a new Terminal window: **works** ("yes everything works fine now").

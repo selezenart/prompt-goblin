@@ -149,3 +149,13 @@ fault, or an exit with status 1) when our `TRAPINT` removes the `zle -F` handler
 - Known and documented, not fixed: a stale plugin copy of our wrapper after a `source` can stop us wrapping again.
 - Rule from the owner stays: a shell death on the new code, forced signal or not, drops the feature. Counted evidence is in
   `02_build/output/T32a.md` ("Last fix").
+
+## Decision T33: Ctrl-C wipes the old goblin (owner)
+
+The owner disliked the still goblin above a cancelled line. `__goblin_lwipe`, the first precmd hook, deletes the old goblin's 8
+rows with cursor codes (up `rows + 8`, delete 8 lines, down `rows`; `rows` = prompt and buffer rows as last drawn, recorded in
+`line-pre-redraw` only when no input waits). It is a plain print in the normal flow: no signal trap, no zle call, no `zle -F`.
+It does nothing after Enter or Ctrl-G (the transient already removed the goblin), after a resize, without a tty, or when the user
+has a `precmd` function or a `TRAPINT` (what they print first could move the cursor). Known and accepted: a Ctrl-C that hits while
+zle is drawing a line longer than one row (about 1 in 60 such cancels at 0.4 s frames) can leave a blank row or a few goblin rows.
+`precmd_functions` is reordered inside a function with `emulate`, so that `ksharrays` at load time cannot cut the array.
