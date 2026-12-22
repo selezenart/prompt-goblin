@@ -162,12 +162,61 @@ def _idle_seconds(cfg: dict) -> int:
         return 600
 
 
-def cmd_init(shell: str) -> None:
+# The shell function `goblin` (design-t34): start and stop in this shell, everything else goes to the program. Defined through
+# `eval '...'` so that an alias called goblin (removed first) cannot stop the definition from parsing.
+_FN_ZSH = (
+    # No `emulate -L` here: it turns LOCAL_TRAPS on, and zsh would drop our TRAPALRM when the function returns. TMOUT without
+    # TRAPALRM ends the shell.
+    "goblin() {\n"
+    "  local s\n"
+    '  if [[ "${1-}" == start && $# -eq 1 ]]; then\n'
+    '    if (( ${+functions[__goblin_unload]} )); then print -r -- "goblin: already on in this shell"; return 0; fi\n'
+    '    s=$(command goblin init zsh --start) || { print -u2 -r -- "goblin: could not start"; return 1; }\n'
+    '    eval "$s"\n'
+    '    print -r -- "goblin: on, it shows at the next prompt (goblin stop switches it off)"; return 0\n'
+    '  elif [[ "${1-}" == stop && $# -eq 1 ]]; then\n'
+    '    if (( ${+functions[__goblin_unload]} )); then __goblin_unload; print -r -- "goblin: off in this shell (goblin start brings it back)"\n'
+    '    else print -r -- "goblin: already off in this shell"; fi\n'
+    "    return 0\n"
+    "  fi\n"
+    '  command goblin "$@"\n'
+    "}\n")
+_FN_BASH = (
+    "goblin() {\n"
+    "  local s\n"
+    '  if [[ "${1-}" == start && $# -eq 1 ]]; then\n'
+    '    if [[ $(type -t __goblin_unload) == function ]]; then echo "goblin: already on in this shell"; return 0; fi\n'
+    '    s=$(command goblin init bash --start) || { echo "goblin: could not start" >&2; return 1; }\n'
+    '    eval "$s"\n'
+    '    echo "goblin: on, it shows at the next prompt (goblin stop switches it off)"; return 0\n'
+    '  elif [[ "${1-}" == stop && $# -eq 1 ]]; then\n'
+    '    if [[ $(type -t __goblin_unload) == function ]]; then __goblin_unload; echo "goblin: off in this shell (goblin start brings it back)"\n'
+    '    else echo "goblin: already off in this shell"; fi\n'
+    "    return 0\n"
+    "  fi\n"
+    '  command goblin "$@"\n'
+    "}\n")
+
+
+def _function_text(shell: str) -> str:
+    body = (_FN_ZSH if shell == "zsh" else _FN_BASH).replace("'", "'\\''")
+    return "unalias goblin 2>/dev/null || :\neval '" + body + "'\n"
+
+
+def cmd_init(shell: str, start: bool = False) -> None:
     if shell not in ("zsh", "bash"):
         return
     from . import state
 
     cfg = _refreshed_config(state)
+    if cfg.get("autostart") is False and not start:
+        # The stub: only the function, no hook, no subprocess. A shell started from one with the goblin on (nested, `exec`)
+        # inherits its exports, but not the goblin: drop them, or `goblin doctor` would call it on.
+        loaded = "(( ${+functions[__goblin_unload]} ))" if shell == "zsh" else "[[ $(type -t __goblin_unload) == function ]]"
+        sys.stdout.write("%s || unset GOBLIN_HOOK GOBLIN_HOOK_SHELL GOBLIN_SEGMENT_PLAIN GOBLIN_LIVE_SLEEP GOBLIN_GREETED_TTY\n"
+                         % loaded + _function_text(shell))
+        sys.stdout.flush()
+        return
     idle = _idle_seconds(cfg)
     greet = "1" if cfg.get("greet") is True else ""
     redraw = "1" if cfg.get("redraw") is True else ""
@@ -201,6 +250,7 @@ def cmd_init(shell: str) -> None:
             + _read("bash.sh")
             + "}\n__goblin_init\nunset -f __goblin_init\n"
         )
+    parts.append(_function_text(shell))
     sys.stdout.write("".join(parts))
     sys.stdout.flush()
 
@@ -492,9 +542,21 @@ def _writable(path):
     return os.access(p, os.W_OK), p
 
 
+def _off_on_purpose():
+    """autostart = false and the goblin not started in this shell: off by choice, not a problem."""
+    try:
+        from . import config
+
+        return config.load_config().get("autostart") is False and os.environ.get("GOBLIN_HOOK") != "1"      # read-only
+    except Exception:
+        return False
+
+
 def _chk_hook():
     if os.environ.get("GOBLIN_HOOK") == "1":
         return "ok", "hook", "GOBLIN_HOOK=1"
+    if _off_on_purpose():
+        return "ok", "hook", "off, run `goblin start` (autostart = false: on purpose)"
     sh = os.path.basename(os.environ.get("SHELL", ""))
     sh = sh if sh in ("zsh", "bash") else "zsh"
     return "fail", "hook", "GOBLIN_HOOK is not 1: add the `eval \"$(goblin init %s)\"` line to your rc file (last), then open a new shell" % sh
@@ -502,6 +564,8 @@ def _chk_hook():
 
 def _chk_hook_shell():
     v = os.environ.get("GOBLIN_HOOK_SHELL", "")
+    if not v and _off_on_purpose():
+        return "ok", "hook-shell", "off, run `goblin start` (autostart = false: on purpose)"
     if v in ("zsh", "bash"):
         return "ok", "hook-shell", v
     if not v:
@@ -623,6 +687,8 @@ def _chk_tmout(cfg):
     idle = _idle_seconds(cfg)
     base = "baked idle %ds" % idle
     v = os.environ.get("GOBLIN_LIVE_SLEEP")
+    if v is None and _off_on_purpose():
+        return "ok", "tmout", "off, run `goblin start` (autostart = false: on purpose)"
     if v is None:
         return "warn", "tmout", "hook not loaded in this shell, live-sleep status unknown (%s)" % base
     if v == "on":
@@ -842,6 +908,8 @@ def _dispatch_other(argv: list) -> None:
     p = argparse.ArgumentParser(prog="goblin")
     sub = p.add_subparsers(dest="cmd")
     sub.add_parser("init").add_argument("shell", choices=("zsh", "bash"))
+    sub.add_parser("start", help="switch the goblin on in this shell (a shell function made by `goblin init`)")
+    sub.add_parser("stop", help="switch the goblin off in this shell (a shell function made by `goblin init`)")
     for name in ("pet", "feed", "sleep", "status", "doctor"):
         sp = sub.add_parser(name)
         if name == "status":
@@ -865,7 +933,11 @@ def main(argv: "Optional[list]" = None) -> int:
         if args and args[0] == "prompt":
             cmd_prompt(parse_prompt_args(args[1:]))
         elif args and args[0] == "init":
-            cmd_init(args[1] if len(args) > 1 else "")
+            cmd_init(args[1] if len(args) > 1 else "", "--start" in args[2:])
+        elif args and args[0] in ("start", "stop") and len(args) == 1:
+            sys.stderr.write("goblin %s works inside a shell that has `eval \"$(goblin init zsh)\"` (or bash) in its rc file; "
+                             "the program alone cannot reach your shell\n" % args[0])
+            return 1
         else:
             _dispatch_other(args)
     except BaseException as e:

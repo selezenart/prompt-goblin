@@ -327,6 +327,8 @@ __goblin_precmd() {
   local ec=$?                                            # FIRST statement
   emulate -L zsh
   if [[ -n ${__goblin_lfd-}${__goblin_lset-} ]]; then __goblin_lstop none; __goblin_lrestore; fi   # Ctrl-C at the prompt
+  # TMOUT without TRAPALRM makes zsh log out: if the trap got lost, our TMOUT goes too
+  if [[ -n ${__goblin_tmout_ours-} && ${TMOUT-} == $__goblin_tmout_ours ]] && (( ! ${+functions[TRAPALRM]} )); then unset TMOUT; fi
   local want=; [[ -n ${__goblin_have-} && -z ${__goblin_off-} ]] && want=1
   if [[ -n $want && -z $__goblin_hooked ]]; then         # zle is not loaded when .zshrc runs: register from the first precmd on
     __goblin_hooked=1
@@ -449,6 +451,50 @@ if [[ -z $__goblin_why ]]; then
     return 0                                             # never non-zero (would act as the signal)
   }
 fi
+# `goblin stop` (design-t34): the goblin leaves this shell and leaves no trace. Runs in the normal flow (a command), never from a
+# signal trap. Not the user's hooks, order or widgets; our own entries only.
+__goblin_unload() {
+  emulate -L zsh; unsetopt localtraps                      # with LOCAL_TRAPS zsh would put our TRAPALRM back on return
+  __goblin_lstop none; __goblin_lrestore; __goblin_rstrip                   # ticker, fd, handler; PROMPT and RPROMPT the user's own
+  add-zsh-hook -d precmd __goblin_precmd; add-zsh-hook -d precmd __goblin_lwipe
+  add-zsh-hook -d preexec __goblin_preexec; add-zsh-hook -d zshexit __goblin_lexit
+  if zmodload -e zsh/zle && autoload -Uz add-zle-hook-widget 2>/dev/null && (( ${+functions[add-zle-hook-widget]} )); then
+    local h
+    for h in line-pre-redraw:__goblin_lpre line-finish:__goblin_lfinish line-init:__goblin_lline; do
+      add-zle-hook-widget -d ${h%%:*} ${h#*:} 2>/dev/null; zle -D ${h#*:} 2>/dev/null
+    done
+  fi
+  local w name saved fn pass=
+  for w in accept-line:oacc:accept send-break:osb:sbreak; do
+    name=${w%%:*}; saved=__goblin_${${w#*:}%%:*}; fn=__goblin_${w##*:}
+    if [[ ${widgets[$name]-} == user:$fn ]]; then                     # ours is on top: put back what was there
+      if (( ${+widgets[$saved]} )); then zle -A $saved $name; zle -D $saved; else zle -A .$name $name; fi
+    elif (( ${#${(@k)widgets[(R)user:$fn]:#$name}} == 0 )); then        # nothing leads back to us (the rc replaced the widget): clean up
+      zle -D $saved 2>/dev/null
+    else                                                              # a plugin wrapped on top of us: leave a plain pass-through
+      pass=1
+      if [[ $name == accept-line ]]; then
+        functions[__goblin_accept]='if (( ${+widgets[__goblin_oacc]} )); then zle __goblin_oacc -- "$@"; else zle .accept-line -- "$@"; fi'
+      else
+        functions[__goblin_sbreak]='if (( ${+widgets[__goblin_osb]} )); then zle __goblin_osb -- "$@"; else zle .send-break -- "$@"; fi'
+      fi
+    fi
+  done
+  if [[ -n ${__goblin_tmout_ours-} ]]; then                           # our TMOUT and TRAPALRM, only while they are still ours
+    [[ ${TMOUT-} == $__goblin_tmout_ours ]] && unset TMOUT
+    (( ${+functions[TRAPALRM]} )) && [[ ${functions[TRAPALRM]} == *__goblin_asleep* ]] && unfunction TRAPALRM
+  fi
+  unset GOBLIN_HOOK GOBLIN_HOOK_SHELL GOBLIN_SEGMENT GOBLIN_SEGMENT_PLAIN GOBLIN_LIVE_SLEEP GOBLIN_GREETED_TTY
+  local f
+  for f in ${(k)functions[(I)__goblin_*]}; do
+    [[ $f == __goblin_unload ]] && continue
+    [[ -n $pass && ( $f == __goblin_accept || $f == __goblin_sbreak ) ]] && continue
+    unfunction $f 2>/dev/null
+  done
+  unset -m '__goblin_*' '__GOBLIN_*'
+  unfunction __goblin_unload
+  return 0
+}
 # The moving goblin (design-t32): only zsh, only with `redraw = true`, and not with a theme that owns the prompt.
 # Start of a terminal: one `status --frames` call (with --wake when the greeting is due) fetches the frames of every
 # mood; the first prompt then shows the goblin. Without frames the greeting is the still one (design-t28).
