@@ -269,13 +269,25 @@ class Term:
         """For Ctrl-C that ends a search or a menu: a key that lands in the ticker's own `zle -F` handler is lost (a known,
         rare limit, see the README). Press once more after 1.5 s, once; `self.lost` counts how often that was needed."""
         self.send(key)
-        end = time.time() + 1.5
-        while time.time() < end and not done():
-            self.pump()
-        if not done():
+        if not self.holds(done, 1.5):
             self.lost = getattr(self, "lost", 0) + 1
             self.send(key)
-        self.wait(done, what, 5)
+            assert self.holds(done, 5), "timeout waiting for %s; screen:\n%s" % (what, self.screen.text())
+
+    def holds(self, done, timeout, secs=0.3):
+        """True once `done()` stays true for `secs`. A redraw clears the search line for a moment, so one look is not enough:
+        a lost Ctrl-C then looked like a search that had ended."""
+        end = time.time() + timeout
+        since = None
+        while time.time() < end:
+            self.pump()
+            if not done():
+                since = None
+            elif since is None:
+                since = time.time()
+            elif time.time() - since >= secs:
+                return True
+        return False
 
     def abort(self, text, key="\x03"):
         """Type `text`, wait until it is on the line, then send the key (the tty drops unread input at a signal)."""
@@ -920,7 +932,7 @@ def test_completion_and_search_keep_the_goblin(tmp_path):
     """Tab list, menu select, Ctrl-R, and Ctrl-C / Ctrl-G that end only a search (the same line goes on)."""
     pre = ("zmodload zsh/complist\nzstyle ':completion:*' menu select\n"
            "autoload -Uz compinit; compinit -u -d \"$ZDOTDIR/zcd\"")
-    with Term(tmp_path, pre=pre) as t:
+    with Term(tmp_path, d="40 40", pre=pre) as t:                       # near the real speed: at 0.05 s a search often loses Ctrl-C
         t.start()
         t.send("ls a")
         t.wait(lambda: t.line() == MARK + "ls a", "line")
