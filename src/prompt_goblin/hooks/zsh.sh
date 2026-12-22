@@ -80,8 +80,9 @@ __goblin_lstop() {                     # $1 = still | none; idempotent, safe out
   emulate -L zsh
   [[ -n ${__goblin_lfd-} ]] || return 0
   local fd=$__goblin_lfd pid=${__goblin_lpid-}
-  __goblin_lfd=; __goblin_lpid=
-  zle -F $fd 2>/dev/null
+  zle -F $fd 2>/dev/null                                 # the handler goes first: a Ctrl-C that cuts this function short
+  __goblin_lfd=; __goblin_lpid=                          # must never leave a handler behind (it would see the end of the
+                                                         # pipe again and again and the shell would spin)
   [[ ${2-} == eof ]] || { [[ $pid == <-> ]] && kill $pid 2>/dev/null; }
   exec {fd}<&-
   if [[ -n ${__goblin_lset-} && $PROMPT == "$__goblin_lset" ]]; then
@@ -107,10 +108,18 @@ __goblin_ldrop() {                     # no goblin for the rest of this prompt: 
 }
 __goblin_ltick() {                     # plain `zle -F` handler (not a widget: LASTWIDGET and zle's "last command" stay)
   emulate -L zsh
+  setopt localtraps; trap '' INT                         # a Ctrl-C that cuts this handler short leaves zle's own state broken (the goblin
+                                                         # stood still for good); ignored for the length of the handler, no code runs
   local IFS=$' \t\n\0'                                   # the user's IFS must not change our word splitting or reads
   local l
-  [[ ${1-} == $__goblin_lfd && -n ${__goblin_lfd-} ]] || return 0
+  if [[ -z ${__goblin_lfd-} || ${1-} != $__goblin_lfd ]]; then
+    # not our current ticker: a handler left behind by an aborted stop. Remove it, or the readable end of its pipe
+    # calls us again at once and the shell spins at full speed (the frozen goblin).
+    [[ ${1-} == <-> ]] && { zle -F $1 2>/dev/null; local fd=$1; exec {fd}<&-; } 2>/dev/null
+    return 0
+  fi
   if ! read -r -u $1 l 2>/dev/null; then __goblin_lstop still eof; return 0; fi
+  [[ -n ${__goblin_asleep-} ]] && return 0               # the sleepy trap stopped the ticker: the frame stays, wait for its end
   if [[ $PROMPT != "$__goblin_lset" ]]; then          # someone else changed PROMPT: our frame goes wherever it sits
     local old=$PROMPT
     __goblin_lstop none; __goblin_lrestore; __goblin_gob=
@@ -189,7 +198,7 @@ __goblin_sbreak() {
   { { [[ "${KEYMAP-}" == isearch || "${KEYMAP-}" == menuselect ]] || __goblin_lfinish; } 2>/dev/null || :; } always { TRY_BLOCK_ERROR=0; }
   if [[ -n "${widgets[__goblin_osb]-}" ]]; then zle __goblin_osb -- "$@"; else zle .send-break -- "$@"; fi
 }
-__goblin_lexit() { __goblin_lstop none; }              # zshexit: no zle
+__goblin_lexit() { [[ ${__goblin_lpid-} == <-> ]] && kill $__goblin_lpid 2>/dev/null; return 0; }   # zshexit (may run from a hang-up): only stop the ticker
 __goblin_ltimer() {                    # the ticker (a subshell): its pid, then a frame number per step until the deadline
   emulate -L zsh
   local IFS=$' \t\n\0'                                   # the user's IFS must not change our word splitting or reads
@@ -250,7 +259,7 @@ __goblin_place() {                     # the goblin if wanted and it fits, else 
   if [[ -n ${1-} ]] && __goblin_install; then __goblin_gob=1; else __goblin_apply; fi
   return 0
 }
-__goblin_lline() {                     # zle line-init (zsh runs a Ctrl-C trap after precmd, so the new goblin can be gone)
+__goblin_lline() {                     # zle line-init: a precmd hook that ran after ours rebuilt PROMPT; a new line without a goblin
   emulate -L zsh
   [[ -n ${__goblin_gob-} && ${CONTEXT-} == start ]] || return 0      # not for PS2 lines (select, vared) either
   if [[ -n ${__goblin_lfd-} ]]; then
@@ -403,7 +412,10 @@ if [[ -z $__goblin_why ]]; then
     [[ -n $__goblin_asleep ]] && return 0                # idempotent: TMOUT re-arms every period
     __goblin_asleep=1
     if [[ -n ${__goblin_lset-} && $PROMPT == "$__goblin_lset" ]] && zle; then   # the goblin shows: its still "z" frame, no process
-      __goblin_lstop none
+      # Only the ticker process is stopped here. `zle -F`, closing the fd and anything else that changes zle's list of
+      # watched files must not run inside a signal trap (zsh's manual warns about it; it crashed the shell). The tick
+      # handler sees the end of the pipe and removes itself in the normal flow (__goblin_ltick, `still`).
+      [[ ${__goblin_lpid-} == <-> ]] && kill $__goblin_lpid 2>/dev/null
       if __goblin_compose sleepy; then
         __goblin_lset=${__goblin_lf[1]}$'\n'$__goblin_lbase; PROMPT=$__goblin_lset
         zle reset-prompt

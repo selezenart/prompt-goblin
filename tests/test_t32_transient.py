@@ -342,6 +342,7 @@ class Term:
 
     def __exit__(self, *a):
         self.close()
+        assert getattr(self, "lost", 0) <= 1, "Ctrl-C was lost %d times (press_lossy)" % self.lost
         left = subprocess.run(["pgrep", "-P", str(self.child.pid)], capture_output=True, text=True).stdout.split()
         assert not left, "children left behind"
         assert not self.screen.hidden, "cursor left hidden"
@@ -1041,8 +1042,9 @@ def test_a_search_ended_by_ctrl_c_does_not_hide_later_ctrl_c_and_ctrl_g(tmp_path
             t.settle(0.3)
             t.press_lossy(keys, lambda: t.prompts() >= 2 + n and t.line() == MARK.rstrip() and t.count() >= 8, "a new prompt")
             t.settle(0.3)
-            # Ctrl-C leaves the old goblin above the aborted line (still); Ctrl-G takes it away (transient)
-            assert goblins(t) == (2 if keys == "\x03" else 2), repr(keys)
+            # Ctrl-C (round 0): the old goblin stays above the aborted line, plus the new one = 2. Ctrl-G (round 1): the
+            # transient takes the current one away, so the one left from round 0 and the new one = 2
+            assert goblins(t) == 2, repr(keys)
         t.send("echo keep")                                            # and at the next prompt after a search
         t.wait(lambda: t.line() == MARK + "echo keep", "typed")
         t.send("\x12ec")
@@ -1307,6 +1309,98 @@ def test_ctrl_c_stress_the_shell_never_dies(tmp_path):
     finally:
         sys.path.remove(tools)
     r = ctrlc_stress.session(str(HOOKS / "zsh.sh"), 0.02, 40, random.Random(7), "frames", 1.5, 0.06, str(tmp_path / "s"), pre=0.0)
-    assert not r["start_failed"] and r["presses"] == 40
+    assert not r["start_failed"] and r["counted"] + r["frozen"] == 40 and r["frozen"] <= 2
     assert r["deaths"] == [], r
     assert r["lost"] <= 8, r                                           # a lost key is rare; this is not a measurement
+
+
+# ---- last fix: no zle watch-list change from a signal trap; a stale handler heals itself -----------------------
+
+def _function_text(text, name):
+    """The source of `name() { ... }` in the hook, comments removed. A top-level function ends where the next top-level
+    line starts; an indented one (TRAPALRM) at the closing brace of the same indent."""
+    import re
+    lines = text.split("\n")
+    start = next(i for i, l in enumerate(lines) if re.match(r" *%s\(\) \{" % re.escape(name), l))
+    indent = len(lines[start]) - len(lines[start].lstrip())
+    body = [lines[start]]
+    for l in lines[start + 1:]:
+        if indent == 0 and l and not l[0].isspace() and l[0] != "}":
+            break
+        body.append(l)
+        if indent and l == " " * indent + "}":
+            break
+        if indent == 0 and l.startswith("}"):
+            break
+    return "\n".join(l.split(" #")[0] if not l.lstrip().startswith("#") else "" for l in body)
+
+
+def test_trapalrm_cannot_reach_zle_f_or_an_fd_close():
+    text = (HOOKS / "zsh.sh").read_text()
+    trap = _function_text(text, "TRAPALRM")
+    called = {"__goblin_compose", "__goblin_set", "__goblin_apply"}
+    for name in ("__goblin_lstop", "__goblin_ldrop", "__goblin_lrestore", "__goblin_lfinish", "__goblin_install"):
+        assert name not in trap, name                                  # nothing that removes the handler or closes the fd
+    for body in [trap] + [_function_text(text, n) for n in called]:
+        assert "zle -F" not in body and "exec {" not in body and "exec <" not in body
+    assert "kill $__goblin_lpid" in trap                               # it only stops the ticker process
+    exit_hook = _function_text(text, "__goblin_lexit") if "__goblin_lexit() {\n" in text else \
+        [l for l in text.split("\n") if l.startswith("__goblin_lexit()")][0]
+    assert "zle -F" not in exit_hook and "lstop" not in exit_hook      # zshexit can run from a hang-up
+
+
+def test_sigalrm_gives_the_still_sleepy_face_and_leaves_no_ticker(tmp_path):
+    import signal
+    with Term(tmp_path, d="10 10") as t:
+        t.start()
+        t.alternates()
+        t.send("q")
+        t.wait(lambda: t.line() == MARK + "q", "typed")
+        os.kill(t.child.pid, signal.SIGALRM)                           # the shell's own sleepy trap, from outside
+        t.wait(lambda: t.mood() == "sleepy" and t.count() == 8, "the sleepy goblin")
+        t.wait(lambda: not t.kids(), "no ticker left (the handler saw the end of the pipe)", 3)
+        letter = t.letter()
+        t.settle(0.6)
+        assert t.letter() == letter and not t.kids() and t.line() == MARK + "q"      # still, and the typed text is intact
+        t.send("\x15")
+        t.send("echo late$((1+1))\r")
+        t.wait_text("late2")
+        t.wait(lambda: t.count() == 8 and t.line() == MARK.rstrip() and t.mood() == "ok", "awake again with a moving goblin")
+        t.alternates()
+        assert len(t.kids()) == 1
+
+
+def test_a_stale_handler_left_by_an_aborted_stop_heals_and_the_shell_does_not_spin(tmp_path):
+    post = ('__dump() { { zle -F -L; print FD=$__goblin_lfd } > "$ZDOTDIR/dump" 2>&1 }; zle -N __dump; bindkey "^T" __dump')
+    with Term(tmp_path, d="300 300", post=post) as t:
+        t.start()
+        # what a Ctrl-C that cut `__goblin_lstop` short would leave: our handler on an fd that is not our ticker and whose
+        # pipe is at its end (readable for ever). It used to be called again and again, without end.
+        t.send("exec {__sf}< <(print x); zle -F $__sf __goblin_ltick; print -r -- S$__sf\r")
+        t.wait(lambda: any(l.startswith("S") and l[1:].isdigit() for l in t.screen.lines()), "the stale handler")
+        t.wait(lambda: t.count() == 8 and t.line() == MARK.rstrip(), "the next prompt")
+
+        def cpu():
+            import subprocess
+            out = subprocess.run(["ps", "-o", "time=", "-p", str(t.child.pid)], capture_output=True, text=True).stdout.strip()
+            m, sec = out.split(":")
+            return int(m) * 60 + float(sec)
+        t.settle(0.5)
+        before = cpu()
+        t.settle(1.5)
+        assert cpu() - before < 0.4, "the shell spins"
+        t.send("\x14")
+        t.settle(0.4)
+        dump = (tmp_path / "zdot" / "dump").read_text().split("\n")
+        handlers = [l for l in dump if l.startswith("zle -F")]
+        assert len(handlers) == 1, dump                                # only the real ticker's handler is left
+        assert t.count() == 8 and len(t.kids()) == 1
+
+
+def test_the_tick_handler_ignores_ctrl_c_while_it_runs_and_runs_no_trap_code():
+    """A Ctrl-C that cuts the handler short broke zle's own state (the goblin stood still for good). The handler ignores
+    SIGINT for its own length (`trap '' INT`, restored on return by localtraps): no code runs from a signal."""
+    text = (HOOKS / "zsh.sh").read_text()
+    tick = _function_text(text, "__goblin_ltick")
+    assert "setopt localtraps" in tick and "trap '' INT" in tick
+    assert not any(("trap " in l and "''" not in l) for l in tick.split("\n"))     # no trap with a body

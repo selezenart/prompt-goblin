@@ -136,3 +136,16 @@ fault, or an exit with status 1) when our `TRAPINT` removes the `zle -F` handler
 - Test and proof: `_tools/ctrlc_stress.py` presses Ctrl-C at random moments at a moving goblin and counts presses, lost
   keys and shell deaths (numbers in `02_build/output/T32a.md`). Rule from the owner: if the new code ever kills a shell, the
   feature is dropped.
+
+## Decision after the review of the simpler version (last fix)
+
+- **No `zle -F`, fd close or other change of zle's watch list from a signal trap.** `TRAPALRM` (the sleepy "z" face) only kills
+  the ticker process and swaps the frames; the tick handler sees the end of the pipe and removes itself in the normal flow.
+  `zshexit` only kills the ticker pid.
+- **The tick handler is safe to abort and cannot spin:** the handler is removed before our variables are cleared, a handler called
+  for an fd that is not our current ticker removes itself, and the handler ignores SIGINT for its own length
+  (`trap '' INT` with `localtraps`), because a Ctrl-C that cut a handler short left zle's own state broken (the goblin stood still
+  for good, only `exec zsh` repaired it). The price is a Ctrl-C ignored in those few milliseconds (about 1 in 200 at real speeds).
+- Known and documented, not fixed: a stale plugin copy of our wrapper after a `source` can stop us wrapping again.
+- Rule from the owner stays: a shell death on the new code, forced signal or not, drops the feature. Counted evidence is in
+  `02_build/output/T32a.md` ("Last fix").

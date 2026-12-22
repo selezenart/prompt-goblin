@@ -86,9 +86,6 @@ def test_real_long_session_one_goblin_per_prompt_with_the_right_mood(tmp_path):
         t.settle(0.4)
         t.send("\x03")                                                 # an interrupted command keeps the mood
         prompt_ready(t, "sleep 5 + Ctrl-C")
-        t.send("echo abc\x03")                                         # Ctrl-C at the prompt
-        t.wait(lambda: t.has("abc"), "the aborted line")
-        prompt_ready(t, "Ctrl-C at the prompt")
         for _ in range(3):
             t.send("\r")                                               # empty Enters
             t.settle(0.3)
@@ -111,6 +108,15 @@ def test_real_long_session_one_goblin_per_prompt_with_the_right_mood(tmp_path):
         assert ev.count("mood      ") == 1
         assert not re.search(r"\s{3,}\([^)]*\)[~!]?(\s*z)?$", ev, re.M)     # no small face anywhere
         assert len(t.kids()) == 1
+        # Ctrl-C at the prompt (last, it leaves two goblins by design): the old one stays above the aborted line, still;
+        # the new prompt has its own moving one; nothing of ours ran from a signal trap
+        t.send("echo abc")
+        t.wait(lambda: t.line() == MARK + "echo abc", "the typed line")
+        t.send("\x03")
+        t.wait(lambda: len(goblin_rows(t)) == 2 and t.line() == TOP and t.has("abc"), "the still goblin above the aborted line and a new one", 20)
+        t.settle(0.4)
+        assert t.screen.everything().count("mood      ") == 2 and len(t.kids()) == 1
+        assert not any("mood      " in l for l in t.screen.scroll)
 
 
 def test_real_resize_narrow_then_wide_at_the_real_frame_rate(tmp_path):
