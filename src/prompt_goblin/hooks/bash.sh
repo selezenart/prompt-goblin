@@ -129,4 +129,22 @@ fi
 __goblin_baseline
 # Greeting (design-t28): once per terminal, at init time; never in precmd. Off unless `greet = true`.
 if [[ -n ${__GOBLIN_GREET-} && -t 1 && -n $__goblin_tty && ${GOBLIN_GREETED_TTY-} != "$__goblin_tty" ]]; then export GOBLIN_GREETED_TTY=$__goblin_tty; command goblin status --brief --wake </dev/null 2>/dev/null || :; fi
+# `goblin stop` (design-t34): bash-preexec cannot be unloaded cleanly, so our functions leave its arrays, PS1 is the user's own again,
+# __bp_interactive_mode is what it was, and everything of ours is unset. bash 3.2 safe.
+__goblin_unload() {
+  [[ -n ${__goblin_prev-} ]] && PS1=${PS1/"$__goblin_prev"/}
+  local f keep
+  keep=(); for f in ${preexec_functions[@]+"${preexec_functions[@]}"}; do [[ $f == __goblin_preexec ]] || keep+=("$f"); done
+  preexec_functions=(${keep[@]+"${keep[@]}"})
+  keep=(); for f in ${precmd_functions[@]+"${precmd_functions[@]}"}; do [[ $f == __goblin_precmd ]] || keep+=("$f"); done
+  precmd_functions=(${keep[@]+"${keep[@]}"})
+  if [[ $(type -t __goblin_bp_im) == function ]]; then
+    f=$(declare -f __goblin_bp_im); eval "${f/__goblin_bp_im/__bp_interactive_mode}"
+  fi
+  unset GOBLIN_HOOK GOBLIN_HOOK_SHELL GOBLIN_SEGMENT GOBLIN_SEGMENT_PLAIN GOBLIN_LIVE_SLEEP GOBLIN_GREETED_TTY
+  for f in $(compgen -A function __goblin_); do [[ $f == __goblin_unload ]] || unset -f "$f"; done
+  for f in $(compgen -A variable __goblin_) $(compgen -A variable __GOBLIN_); do unset "$f"; done
+  unset -f __goblin_unload
+  return 0
+}
 fi

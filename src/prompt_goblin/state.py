@@ -19,6 +19,7 @@ DEFAULT_CONFIG = {
     "garden_glance": True,
     "greet": False,
     "redraw": False,
+    "autostart": True,
 }
 
 DEFAULT_STATE = {
