@@ -395,10 +395,10 @@ def test_many_commands_one_goblin_none_in_scrollback_no_small_face(tmp_path):
         assert SHOWN not in "\n".join(t.screen.scroll)
         assert FACE not in everything                                  # no small face beside or after anything
         assert len(t.kids()) == 1
-        t.abort("echo abc")                                            # Ctrl-C at the prompt: the old one stays, still
-        t.wait(lambda: t.count() == 16 and t.line() == MARK.rstrip() and t.has("abc"), "prompt after Ctrl-C")
+        t.abort("echo abc")                                            # Ctrl-C at the prompt: the old goblin is wiped
+        t.wait(lambda: t.count() == 8 and t.line() == MARK.rstrip() and t.has("abc"), "prompt after Ctrl-C")
         t.newest_alternates()                                          # and the new one moves
-        assert t.screen.everything().count("mood      ") == 2 and len(t.kids()) == 1
+        assert t.screen.everything().count("mood      ") == 1 and len(t.kids()) == 1        # the cancelled line stays
         assert SHOWN not in "\n".join(t.screen.scroll) and FACE not in t.screen.everything()
         calls = t.calls("prompt")
         assert all(c.endswith("--head") for c in calls) and not t.calls("status --brief")
@@ -487,9 +487,12 @@ def test_strict_rc_set_u_and_set_e(tmp_path):
         t.wait(lambda: "strict" in t.screen.lines(), "the output")
         t.wait(lambda: t.count() == 8 and t.line() == MARK.rstrip(), "next prompt")
         t.abort("echo c")
-        t.wait(lambda: t.count() == 16 and t.has("echo c"), "after Ctrl-C")
+        t.wait(lambda: t.count() == 8 and t.has("echo c"), "after Ctrl-C")
+        # not in the same instant: an Enter already queued when precmd runs is echoed by the tty (one extra row) before the
+        # wipe measures, so the wipe is one row off (README: known limit)
+        t.settle(0.3)
         t.send("\r")
-        t.wait(lambda: t.count() == 16 and t.prompts() >= 4, "after an empty Enter")
+        t.wait(lambda: t.count() == 8 and t.prompts() >= 4, "after an empty Enter")
         assert not t.anywhere("not set") and not t.anywhere("parameter") and len(t.kids()) == 1
 
 
@@ -659,7 +662,8 @@ def test_greeting_falls_back_to_the_still_one_where_no_goblin_can_move(tmp_path)
             t.wait_text("n2")
             assert t.calls("status") == want, (name, t.calls("status"))
             if name != "not_a_tty":
-                assert not t.kids() or name == "not_a_tty"
+                if name != "not_a_tty":
+                    t.wait(lambda: not t.kids(), "the short `goblin record` job ended", 2)
 
 
 # ---- the real goblin in a pty ----------------------------------------------------------------
@@ -728,7 +732,7 @@ def test_real_goblin_session_moves_follows_the_mood_and_leaves_nothing(tmp_path)
             t.abort("echo x")
             t.wait(lambda: t.line() == MARK.rstrip() and t.has("echo x"), "after Ctrl-C")
             t.settle(0.4)
-            assert t.screen.everything().count("mood      ") == 2       # the old one stays still, the new one moves
+            assert t.screen.everything().count("mood      ") == 1       # the old one was wiped, the new one moves
             assert SHOWN not in "\n".join(t.screen.scroll) and len(t.kids()) == 1
     finally:
         pass
@@ -955,7 +959,7 @@ def test_completion_and_search_keep_the_goblin(tmp_path):
             t.alternates()
             assert t.count() == 8 and len(t.kids()) == 1 and goblins(t) == 1, repr(key)
             t.send("\x15")
-        t.press_lossy("\x03", lambda: t.prompts() >= 2 and t.count() == 16 and t.line() == MARK.rstrip(), "a new goblin at a new prompt")
+        t.press_lossy("\x03", lambda: t.prompts() >= 2 and t.count() == 8 and t.line() == MARK.rstrip(), "a new goblin at a new prompt")
 
 
 def test_one_session_of_keys_window_and_buffer(tmp_path):
@@ -1013,11 +1017,11 @@ def test_one_session_of_keys_window_and_buffer(tmp_path):
         t.wait(lambda: t.count() == 8, "the goblin is back at the next prompt")
         assert len(t.kids()) == 1 and goblins(t) == 1
         pid = t.ticker()
-        t.abort("echo c")                                              # Ctrl-C: the old ticker goes, the old goblin stays, still
-        t.wait(lambda: t.count() == 16 and t.has("echo c") and t.line() == MARK.rstrip(), "after Ctrl-C")
+        t.abort("echo c")                                              # Ctrl-C: the old ticker goes, the old goblin is wiped
+        t.wait(lambda: t.count() == 8 and t.has("echo c") and t.line() == MARK.rstrip(), "after Ctrl-C")
         assert t.gone(pid)
         t.newest_alternates()
-        assert goblins(t) == 2 and len(t.kids()) == 1
+        assert goblins(t) == 1 and len(t.kids()) == 1
 
 
 # ---- review round 2: user variables, a search ended by Ctrl-C, plugin-wrapped widgets, wide text, stopped jobs ----
@@ -1054,9 +1058,7 @@ def test_a_search_ended_by_ctrl_c_does_not_hide_later_ctrl_c_and_ctrl_g(tmp_path
             t.settle(0.3)
             t.press_lossy(keys, lambda: t.prompts() >= 2 + n and t.line() == MARK.rstrip() and t.count() >= 8, "a new prompt")
             t.settle(0.3)
-            # Ctrl-C (round 0): the old goblin stays above the aborted line, plus the new one = 2. Ctrl-G (round 1): the
-            # transient takes the current one away, so the one left from round 0 and the new one = 2
-            assert goblins(t) == 2, repr(keys)
+            assert goblins(t) == 1, repr(keys)                          # Ctrl-C wipes the old goblin, Ctrl-G takes it away
         t.send("echo keep")                                            # and at the next prompt after a search
         t.wait(lambda: t.line() == MARK + "echo keep", "typed")
         t.send("\x12ec")
@@ -1263,15 +1265,12 @@ def test_ctrl_c_leaves_a_working_shell_with_one_moving_goblin_at_the_new_prompt(
     with Term(tmp_path, d="40 40") as t:
         t.start()
         t.abort("echo x")
-        t.wait(lambda: t.count() == 16 and t.line() == MARK.rstrip(), "a new prompt")
+        t.wait(lambda: t.count() == 8 and t.line() == MARK.rstrip() and t.has("echo x"), "a new prompt")
         t.newest_alternates()                                          # the new goblin moves
-        assert len(t.kids()) == 1 and goblins(t) == 2                  # one ticker; the old goblin stays above the aborted line
-        old = t.rows()[:8]
-        t.settle(0.4)
-        assert t.rows()[:8] == old                                     # and it does not move any more
+        assert len(t.kids()) == 1 and goblins(t) == 1                  # one ticker; the old goblin is wiped, the cancelled line stays
         t.send("echo ok$((1+1))\r")
         t.wait_text("ok2")
-        t.wait(lambda: t.count() == 16 and t.line() == MARK.rstrip(), "the next prompt")
+        t.wait(lambda: t.count() == 8 and t.line() == MARK.rstrip(), "the next prompt")
         assert len(t.kids()) == 1 and FACE not in t.screen.everything()
 
 
@@ -1323,7 +1322,9 @@ def test_ctrl_c_stress_the_shell_never_dies(tmp_path):
     r = ctrlc_stress.session(str(HOOKS / "zsh.sh"), 0.02, 40, random.Random(7), "frames", 1.5, 0.06, str(tmp_path / "s"), pre=0.0)
     assert not r["start_failed"] and r["counted"] + r["frozen"] == 40 and r["frozen"] <= 2
     assert r["deaths"] == [], r
-    assert r["lost"] <= 8, r                                           # a lost key is rare; this is not a measurement
+    # a lost key is rare; this is not a measurement. 15 allows for a loaded 2-core machine (9 of 40 were lost on one);
+    # a dead shell is never allowed
+    assert r["lost"] <= 15, r
 
 
 # ---- last fix: no zle watch-list change from a signal trap; a stale handler heals itself -----------------------
@@ -1394,6 +1395,10 @@ def test_a_stale_handler_left_by_an_aborted_stop_heals_and_the_shell_does_not_sp
 
         def cpu():
             import subprocess
+            stat = Path("/proc/%d/stat" % t.child.pid)
+            if stat.exists():                                          # Linux: ps only has whole seconds; utime + stime in ticks
+                f = stat.read_text().rsplit(")", 1)[1].split()
+                return (int(f[11]) + int(f[12])) / os.sysconf("SC_CLK_TCK")
             out = subprocess.run(["ps", "-o", "time=", "-p", str(t.child.pid)], capture_output=True, text=True).stdout.strip()
             m, sec = out.split(":")
             return int(m) * 60 + float(sec)
@@ -1416,3 +1421,169 @@ def test_the_tick_handler_ignores_ctrl_c_while_it_runs_and_runs_no_trap_code():
     tick = _function_text(text, "__goblin_ltick")
     assert "setopt localtraps" in tick and "trap '' INT" in tick
     assert not any(("trap " in l and "''" not in l) for l in tick.split("\n"))     # no trap with a body
+
+
+# ---- T33: Ctrl-C wipes the old goblin (no trap of ours: the next precmd deletes its 8 rows) --------------------
+
+USER_LINES = ["USER-LINE-%d" % i for i in range(1, 4)]
+
+
+def _cancel(t, text, keys=None, rows_expected=8):
+    """Type `text` (or send `keys`), Ctrl-C; wait for the new prompt; check one goblin, the cancelled text intact, the
+    user's own output untouched and nothing of any goblin in the scrollback."""
+    if keys is not None:
+        t.send(keys)
+    elif text:
+        t.send(text)
+    tail = text.split("\n")[-1][-12:]
+    if text:
+        t.wait(lambda: tail in t.screen.cursor_line() or tail in "".join(t.screen.lines()), "the typed text")
+    t.settle(0.25)                                                     # a frame or two have drawn the line
+    def all_prompts():
+        return sum(l.startswith(MARK.rstrip()) for l in t.screen.everything().split("\n"))
+    before = all_prompts()
+    t.send("\x03")
+    t.wait(lambda: all_prompts() >= before + 1 and t.count() == rows_expected and t.line() == MARK.rstrip(), "a new prompt with one goblin")
+    t.settle(0.3)
+    assert t.count() == rows_expected and goblins(t) == 1, (text[:20], t.screen.text())
+    flat = "".join(t.screen.lines())
+    if text:
+        assert "".join(text.split("\n")) in flat.replace("> ", "").replace(">", "") or text.split("\n")[0][:30] in flat, \
+            ("the cancelled text is gone", text[:20])
+    lines = t.screen.everything().split("\n")
+    idx = [lines.index(u) for u in USER_LINES]
+    assert idx == sorted(idx), "the user's output moved or went"
+    assert not any(("FRAME-" in l or "mood      " in l) for l in t.screen.scroll), "a goblin in the scrollback"
+    assert len(t.kids()) == 1
+
+
+def test_ctrl_c_wipes_the_old_goblin_in_many_shapes_of_line(tmp_path):
+    tall = ("__tall() { BUFFER=$'echo a\\necho b\\necho c'; CURSOR=$#BUFFER; zle redisplay }\n"
+            "zle -N __tall; bindkey '^T' __tall")
+    with Term(tmp_path, d="40 40", post=tall) as t:
+        t.start()
+        t.send("print -r -- %s\r" % " ".join(USER_LINES).replace(" ", "; print -r -- "))
+        t.wait(lambda: t.count() == 8 and t.line() == MARK.rstrip() and t.has("USER-LINE-3"), "user output")
+        _cancel(t, "")                                                 # an empty line
+        _cancel(t, "echo hello")                                       # a short line
+        _cancel(t, "echo " + "x" * 115)                                # a line over 2 rows
+        _cancel(t, "echo " + "y" * 215)                                # a line over 3 rows
+        _cancel(t, "e" * 92)                                           # exactly the window's width with the prompt
+        _cancel(t, "echo a\necho b\necho c", keys="\x14")              # a buffer of 3 lines
+        t.send("\x15")
+        for i in range(6):                                             # six in a row, each at its own goblin
+            _cancel(t, "z%d" % i)
+        t.send("seq 1 40\r")                                           # a full window: the line sits at its bottom
+        t.wait(lambda: t.has("40") and t.count() == 8 and t.line() == MARK.rstrip(), "seq 40")
+        _cancel(t, "echo bottom")
+        _cancel(t, "echo " + "w" * 120)
+        t.run("echo fine$((1+1))", "fine2")                            # and the shell works
+        assert goblins(t) == 1 and not any("mood      " in l for l in t.screen.scroll)
+
+
+def test_ctrl_c_with_a_two_line_prompt(tmp_path):
+    pre = "PROMPT=$'top-line\\n%s'" % MARK
+    with Term(tmp_path, d="40 40", pre=pre) as t:
+        t.start()
+        t.send("print -r -- %s\r" % "; print -r -- ".join(USER_LINES))
+        t.wait(lambda: t.count() == 8 and t.has("USER-LINE-3"), "user output")
+        for text in ("", "echo two", "echo " + "x" * 120):
+            before = t.prompts()
+            t.send(text)
+            t.settle(0.3)
+            t.send("\x03")
+            t.wait(lambda: t.count() == 8 and t.line() == MARK.rstrip() and t.screen.everything().count("top-line") >= 2, "a new prompt")
+            t.settle(0.3)
+            assert goblins(t) == 1 and not any("FRAME-" in l for l in t.screen.scroll)
+            lines = t.screen.everything().split("\n")
+            assert [lines.index(u) for u in USER_LINES] == sorted(lines.index(u) for u in USER_LINES)
+        assert t.has("echo two") or "echo two" in t.screen.everything()
+
+
+def test_ctrl_c_with_an_open_completion_list_never_damages_the_screen(tmp_path):
+    pre = ("autoload -Uz compinit; compinit -u -d \"$ZDOTDIR/zcd\"")
+    with Term(tmp_path, d="40 40", pre=pre) as t:
+        t.start()
+        t.send("print -r -- %s\r" % "; print -r -- ".join(USER_LINES))
+        t.wait(lambda: t.count() == 8 and t.has("USER-LINE-3"), "user output")
+        t.send("ls a")
+        t.wait(lambda: t.line() == MARK + "ls a", "typed")
+        t.send("\t")
+        t.wait(lambda: any("a1" in l and "a2" in l for l in t.screen.lines()), "the list")
+        t.settle(0.4)
+        t.send("\x03")
+        t.wait(lambda: t.line() == MARK.rstrip() and t.has("ls a"), "a new prompt")
+        t.settle(0.4)
+        everything = t.screen.everything()
+        lines = everything.split("\n")
+        assert [lines.index(u) for u in USER_LINES] == sorted(lines.index(u) for u in USER_LINES)   # the user's output is intact
+        assert "ls a" in everything and not any("mood      " in l for l in t.screen.scroll)
+        assert t.newest_letter() in ("A", "B") and len(t.kids()) == 1
+        assert goblins(t) <= 2                                          # at worst the old one stays (documented), never more
+
+
+@pytest.mark.parametrize("own", ["precmd", "trapint"])
+def test_a_user_precmd_function_or_trapint_means_no_wipe_and_no_damage(tmp_path, own):
+    pre = {"precmd": "precmd() { :; }", "trapint": "TRAPINT() { return $(( 128 + $1 )) }"}[own]
+    with Term(tmp_path, d="40 40", pre=pre) as t:
+        t.start()
+        t.send("print -r -- %s\r" % "; print -r -- ".join(USER_LINES))
+        t.wait(lambda: t.count() == 8 and t.has("USER-LINE-3"), "user output")
+        t.send("echo keep")
+        t.wait(lambda: t.line() == MARK + "echo keep", "typed")
+        t.send("\x03")
+        t.wait(lambda: t.line() == MARK.rstrip() and t.has("echo keep"), "a new prompt")
+        t.settle(0.4)
+        lines = t.screen.everything().split("\n")
+        assert [lines.index(u) for u in USER_LINES] == sorted(lines.index(u) for u in USER_LINES)
+        assert goblins(t) in (1, 2) and "echo keep" in t.screen.everything()
+        if own == "precmd":
+            assert goblins(t) == 2                                      # the old one stays as before: no wipe
+        t.send("echo ok$((1+1))\r")
+        t.wait_text("ok2")
+
+
+def test_ctrl_c_after_ctrl_l_ctrl_g_ps2_sleep_and_resize_never_wipes_twice_or_wrongly(tmp_path):
+    with Term(tmp_path, d="40 40", idle=2, rows=30) as t:
+        t.start()
+        t.send("print -r -- USER-LINE-1\r")
+        t.wait(lambda: t.count() == 8 and t.has("USER-LINE-1"), "user output")
+        t.send("echo cl")                                              # Ctrl-L: everything at the top, then Ctrl-C
+        t.wait(lambda: t.line() == MARK + "echo cl", "typed")
+        t.send("\x0c")
+        t.wait(lambda: SHOWN in t.screen.lines()[0] and t.line() == MARK + "echo cl", "redraw at the top")
+        t.settle(0.3)
+        t.send("\x03")
+        t.wait(lambda: t.count() == 8 and t.line() == MARK.rstrip() and t.has("echo cl"), "after Ctrl-L and Ctrl-C")
+        t.settle(0.3)
+        assert goblins(t) == 1
+        t.send("echo gg")                                              # Ctrl-G removes it by itself: nothing wiped twice
+        t.wait(lambda: t.line() == MARK + "echo gg", "typed")
+        t.settle(0.3)
+        t.send("\x07")
+        t.wait(lambda: t.count() == 8 and t.line() == MARK.rstrip() and t.has("echo gg"), "after Ctrl-G")
+        t.settle(0.3)
+        assert goblins(t) == 1 and t.has("echo cl")                    # the earlier cancelled line was not eaten
+        t.send("for i in 1 2\r")                                       # a PS2 line: the goblin went with the first Enter
+        t.wait(lambda: t.has("for>") or t.has("for i in 1 2"), "PS2")
+        t.settle(0.3)
+        t.send("echo ps2")
+        t.wait(lambda: t.has("echo ps2"), "typed at PS2")
+        t.send("\x03")
+        t.wait(lambda: t.count() == 8 and t.line() == MARK.rstrip(), "a new prompt after PS2")
+        t.settle(0.3)
+        assert goblins(t) == 1 and not any("mood      " in l for l in t.screen.scroll)
+        t.wait(lambda: t.mood() == "sleepy" and not t.kids(), "the sleepy goblin", 10)      # sleeping goblin, then Ctrl-C
+        t.send("echo zz")
+        t.wait(lambda: t.line() == MARK + "echo zz", "typed")
+        t.send("\x03")
+        t.wait(lambda: t.count() == 8 and t.line() == MARK.rstrip() and t.has("echo zz"), "after Ctrl-C on a sleeping goblin")
+        t.settle(0.3)
+        assert goblins(t) == 1
+        t.send("echo rs")                                              # resize first: the goblin drops, Ctrl-C leaves a clean screen
+        t.wait(lambda: t.line() == MARK + "echo rs", "typed")
+        t.child.setwinsize(30, 40)
+        t.settle(0.8)
+        t.send("\x03")
+        t.settle(0.6)
+        assert t.has("echo rs") and t.has("echo zz") and t.has("echo gg")

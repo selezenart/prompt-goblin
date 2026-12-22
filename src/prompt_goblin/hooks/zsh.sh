@@ -73,8 +73,8 @@ __goblin_apply() {                     # placement, never duplicated
 # The goblin above every prompt (design-t32), zsh only, `redraw = true`. PROMPT gets the goblin's 8 rows in front of the
 # user's own; a `zselect` ticker in a process substitution wakes zle through `zle -F`, the handler swaps the frame and
 # runs `zle reset-prompt`. Only zle writes to the terminal while it moves. On Enter (line-finish)
-# the prompt is redrawn without it before the command runs (transient prompt). After Ctrl-C nothing of ours runs (no signal
-# trap): the old goblin stays above the aborted line, still, and the next precmd stops its ticker. Stop paths: line-finish,
+# the prompt is redrawn without it before the command runs (transient prompt). At Ctrl-C nothing of ours runs (no signal
+# trap): the next precmd deletes the old goblin's rows (__goblin_lwipe) and stops its ticker. Stop paths: line-finish,
 # preexec, precmd, zshexit, EOF (deadline), resize, tall buffer, PROMPT changed by someone else.
 __goblin_lstop() {                     # $1 = still | none; idempotent, safe outside zle
   emulate -L zsh
@@ -92,6 +92,17 @@ __goblin_lstop() {                     # $1 = still | none; idempotent, safe out
     fi
   fi
   return 0
+}
+__goblin_lwipe() {                     # precmd, before everything else: the line was cancelled with Ctrl-C, so its goblin is still on
+  local ec=$?                            # screen (no line-finish ran, PROMPT still holds the frame). Delete its 8 rows. This is a plain
+  emulate -L zsh                         # print in the normal flow: no zle, no signal trap. The cursor is on the row below the line.
+  [[ -n ${__goblin_lset-} && $PROMPT == "$__goblin_lset" && -z ${__goblin_ran-} && -t 1 ]] || return $ec
+  [[ $COLUMNS:$LINES == "${__goblin_lsize-}" ]] || return $ec
+  (( ${+functions[precmd]} || ${+functions[TRAPINT]} )) && return $ec    # may have printed first: the rows would be wrong
+  local -i n=${__goblin_lrows:-0}                        # as last drawn (a tick does not see BUFFER)
+  (( n > 0 && n + 8 < LINES )) || return $ec
+  print -rn -- $'\e['$(( n + 8 ))$'A\r\e[8M\e['$n$'B'
+  return $ec
 }
 __goblin_rstrip() {                    # RPROMPT back to the user's own part (our face or badge goes)
   emulate -L zsh
@@ -155,6 +166,7 @@ __goblin_lpre() {                      # line-pre-redraw: the last widget a key 
   __goblin_llw=${LASTWIDGET-}
   if [[ -n ${__goblin_lset-} && $PROMPT == "$__goblin_lset" ]]; then
     __goblin_rows $__goblin_lbase
+    (( PENDING + KEYS_QUEUED_COUNT )) || __goblin_lrows=$__goblin_nrows      # zle draws only when no input waits (a paste)
     (( __goblin_nrows + 8 > LINES - 1 )) && __goblin_ldrop
   fi
   return 0
@@ -240,7 +252,7 @@ __goblin_install() {                   # PROMPT, RPROMPT and the ticker for this
   __goblin_rows $PROMPT
   (( __goblin_nrows + 8 > LINES - 1 )) && return 1                # the prompt itself is too tall for the goblin
   __goblin_lbase=$PROMPT; __goblin_lset=${__goblin_lf[1]}$'\n'$__goblin_lbase; PROMPT=$__goblin_lset
-  __goblin_lsize=$COLUMNS:$LINES
+  __goblin_lsize=$COLUMNS:$LINES; __goblin_lrows=$__goblin_nrows
   __goblin_rstrip
   __goblin_prev=${__goblin_badge:+$__goblin_badge }; RPROMPT=$__goblin_prev$RPROMPT        # the badge only, no face
   (( $#__goblin_ld > 1 )) && [[ -z ${__goblin_asleep-} ]] || return 0
@@ -343,6 +355,11 @@ __goblin_precmd() {
 }
 add-zsh-hook preexec __goblin_preexec
 add-zsh-hook precmd  __goblin_precmd
+__goblin_first() {                     # our wipe first in precmd_functions: a hook that prints would move the cursor. In a function
+  emulate -L zsh                       # with emulate, so that ksharrays at load time does not cut the array to its first element
+  precmd_functions=(__goblin_lwipe ${precmd_functions:#__goblin_lwipe}) 2>/dev/null || :
+}
+__goblin_first
 # Live sleep (design 6.1): only when the user owns neither TMOUT, TRAPALRM nor a
 # `trap ... ALRM` (zsh 5.9: that does NOT define TRAPALRM, and `$(trap)` is empty
 # because the subshell drops traps, so the plain `trap` listing goes through a file).
