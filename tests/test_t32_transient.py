@@ -1425,7 +1425,7 @@ def test_the_tick_handler_ignores_ctrl_c_while_it_runs_and_runs_no_trap_code():
 
 # ---- T33: Ctrl-C wipes the old goblin (no trap of ours: the next precmd deletes its 8 rows) --------------------
 
-USER_LINES = ["USER-LINE-%d" % i for i in range(1, 4)]
+USER_LINES = ["USER-LINE-%d" % i for i in range(1, 4)]    # wait for a whole line: the typed command contains the text too
 
 
 def _cancel(t, text, keys=None, rows_expected=8):
@@ -1463,7 +1463,7 @@ def test_ctrl_c_wipes_the_old_goblin_in_many_shapes_of_line(tmp_path):
     with Term(tmp_path, d="40 40", post=tall) as t:
         t.start()
         t.send("print -r -- %s\r" % " ".join(USER_LINES).replace(" ", "; print -r -- "))
-        t.wait(lambda: t.count() == 8 and t.line() == MARK.rstrip() and t.has("USER-LINE-3"), "user output")
+        t.wait(lambda: t.count() == 8 and t.line() == MARK.rstrip() and "USER-LINE-3" in t.screen.lines(), "user output")
         _cancel(t, "")                                                 # an empty line
         _cancel(t, "echo hello")                                       # a short line
         _cancel(t, "echo " + "x" * 115)                                # a line over 2 rows
@@ -1486,7 +1486,7 @@ def test_ctrl_c_with_a_two_line_prompt(tmp_path):
     with Term(tmp_path, d="40 40", pre=pre) as t:
         t.start()
         t.send("print -r -- %s\r" % "; print -r -- ".join(USER_LINES))
-        t.wait(lambda: t.count() == 8 and t.has("USER-LINE-3"), "user output")
+        t.wait(lambda: t.count() == 8 and "USER-LINE-3" in t.screen.lines(), "user output")
         for text in ("", "echo two", "echo " + "x" * 120):
             before = t.prompts()
             t.send(text)
@@ -1505,7 +1505,7 @@ def test_ctrl_c_with_an_open_completion_list_never_damages_the_screen(tmp_path):
     with Term(tmp_path, d="40 40", pre=pre) as t:
         t.start()
         t.send("print -r -- %s\r" % "; print -r -- ".join(USER_LINES))
-        t.wait(lambda: t.count() == 8 and t.has("USER-LINE-3"), "user output")
+        t.wait(lambda: t.count() == 8 and "USER-LINE-3" in t.screen.lines(), "user output")
         t.send("ls a")
         t.wait(lambda: t.line() == MARK + "ls a", "typed")
         t.send("\t")
@@ -1528,7 +1528,7 @@ def test_a_user_precmd_function_or_trapint_means_no_wipe_and_no_damage(tmp_path,
     with Term(tmp_path, d="40 40", pre=pre) as t:
         t.start()
         t.send("print -r -- %s\r" % "; print -r -- ".join(USER_LINES))
-        t.wait(lambda: t.count() == 8 and t.has("USER-LINE-3"), "user output")
+        t.wait(lambda: t.count() == 8 and "USER-LINE-3" in t.screen.lines(), "user output")
         t.send("echo keep")
         t.wait(lambda: t.line() == MARK + "echo keep", "typed")
         t.send("\x03")
@@ -1547,7 +1547,7 @@ def test_ctrl_c_after_ctrl_l_ctrl_g_ps2_sleep_and_resize_never_wipes_twice_or_wr
     with Term(tmp_path, d="40 40", idle=2, rows=30) as t:
         t.start()
         t.send("print -r -- USER-LINE-1\r")
-        t.wait(lambda: t.count() == 8 and t.has("USER-LINE-1"), "user output")
+        t.wait(lambda: t.count() == 8 and "USER-LINE-1" in t.screen.lines(), "user output")
         t.send("echo cl")                                              # Ctrl-L: everything at the top, then Ctrl-C
         t.wait(lambda: t.line() == MARK + "echo cl", "typed")
         t.send("\x0c")
