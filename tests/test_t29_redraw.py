@@ -24,6 +24,7 @@ BASH = os.environ.get("GOBLIN_TEST_BASH") or shutil.which("bash")
 BP = 'source "%s"\n__bp_adjust_histcontrol() { :; }\n' % (HOOKS / "bash-preexec.sh")
 PIC = "mood      "                       # first text line of a drawn picture
 SHELLS = ["zsh"] + (["bash"] if BASH else [])
+PRINTED = ["bash"] if BASH else []        # T32: zsh no longer prints a picture on a mood change (it moves above the prompt)
 
 
 def stub_session(tmp, shell, redraw=True, strict=True, idle_s=300, extra=None):
@@ -46,7 +47,7 @@ def draws(s):
 
 # ---- shell logic with the stub -------------------------------------------------------------
 
-@pytest.mark.parametrize("shell", SHELLS)
+@pytest.mark.parametrize("shell", PRINTED)
 @pytest.mark.parametrize("strict", (True, False))
 def test_draws_only_when_the_mood_changes(tmp_path, shell, strict):
     with stub_session(tmp_path, shell, strict=strict) as s:
@@ -66,7 +67,7 @@ def test_draws_only_when_the_mood_changes(tmp_path, shell, strict):
         assert all("--mood-line" in c for c in calls(s) if c.startswith("prompt"))
 
 
-@pytest.mark.parametrize("shell", SHELLS)
+@pytest.mark.parametrize("shell", PRINTED)
 def test_one_picture_per_prompt_and_reload_and_nested_are_silent(tmp_path, shell):
     with stub_session(tmp_path, shell, extra={"STUB_MOOD": "sad"}) as s:
         n = len(draws(s))
@@ -89,7 +90,7 @@ def test_redraw_off_has_no_flag_and_no_status_call(tmp_path, shell):
         assert c and not [x for x in c if "--mood-line" in x] and draws(s) == []
 
 
-@pytest.mark.parametrize("shell", SHELLS)
+@pytest.mark.parametrize("shell", PRINTED)
 def test_redraw_turned_on_in_an_open_shell_does_not_draw_an_unchanged_mood(tmp_path, shell):
     # bash skips a re-load (__goblin_loaded), so the first-prompt seed never ran with redraw on
     with stub_session(tmp_path, shell, redraw=False, extra={"STUB_MOOD": "sad"}) as s:
@@ -103,7 +104,7 @@ def test_redraw_turned_on_in_an_open_shell_does_not_draw_an_unchanged_mood(tmp_p
 def test_zsh_trapalrm_never_asks_for_the_mood_or_draws(tmp_path):
     with stub_session(tmp_path, "zsh", idle_s=1) as s:
         s.run("export STUB_MOOD=sad")
-        assert len(draws(s)) == 1
+        assert [c for c in draws(s) if "--frames" not in c] == []
         end = time.time() + 12                                                  # poll the log while the shell idles
         while time.time() < end and not [c for c in calls(s) if "999999999" in c]:
             try:
@@ -112,7 +113,7 @@ def test_zsh_trapalrm_never_asks_for_the_mood_or_draws(tmp_path):
                 pass
         alrm = [c for c in calls(s) if "999999999" in c]
         assert alrm and all("--mood-line" not in c for c in alrm)
-        assert len(draws(s)) == 1                                                # TRAPALRM drew nothing
+        assert [c for c in draws(s) if "--frames" not in c] == []                # TRAPALRM drew nothing
 
 
 # ---- real goblin: unit level -----------------------------------------------------------------
@@ -193,8 +194,10 @@ def test_init_differs_only_by_the_redraw_line_when_off(tmp_path):
     on = goblin(tmp_path, "init", "zsh", redraw=True).stdout.split("\n")
     assert [l for l in off if l not in on] == ["__GOBLIN_REDRAW="]
     assert [l for l in on if l not in off] == ["__GOBLIN_REDRAW=1"]
-    hooks = "".join(l for l in off if "--mood-line" in l)
-    assert "${__GOBLIN_REDRAW:+--mood-line}" in hooks            # the hook only adds it when baked on
+    hooks = "".join(l for l in off if "--head" in l)
+    assert "${want:+--head}" in hooks                            # the zsh hook asks for the head only when baked on and wanted
+    bash = "".join(l for l in goblin(tmp_path, "init", "bash", redraw=False).stdout.split("\n") if "--mood-line" in l)
+    assert "${__GOBLIN_REDRAW:+--mood-line}" in bash             # the bash hook only adds it when baked on
 
 
 def test_wake_makes_sad_ok_keeps_counters_and_logs_one_mood_event(tmp_path):
@@ -298,7 +301,7 @@ def leftovers(tmp):
     return [p for p in r.stdout.split() if p != str(os.getpid())]
 
 
-@pytest.mark.parametrize("shell", SHELLS)
+@pytest.mark.parametrize("shell", PRINTED)
 def test_real_flow(tmp_path, shell):
     t = Real(tmp_path, shell)
     try:
@@ -327,7 +330,7 @@ def test_real_flow(tmp_path, shell):
     assert leftovers(tmp_path) == []
 
 
-@pytest.mark.parametrize("shell", SHELLS)
+@pytest.mark.parametrize("shell", PRINTED)
 def test_real_second_terminal_sees_the_change_on_its_next_command(tmp_path, shell):
     a = Real(tmp_path, shell)
     try:

@@ -6,7 +6,7 @@ import os
 import sys
 
 _FLAGS_WITH_VALUE = ("shell", "exit", "w1", "w2", "idle-s", "duration", "tty")
-_BOOL_FLAGS = ("rmrf", "no-cmd", "mood-line")
+_BOOL_FLAGS = ("rmrf", "no-cmd", "mood-line", "head")
 
 
 def parse_prompt_args(argv: list) -> dict:
@@ -118,7 +118,7 @@ def cmd_prompt(opts: dict) -> None:
     seg = faces.render(display, r.badge, shell, color)
     plain = faces.render_plain(display, r.badge)
     out = seg + "\n" + plain
-    if opts.get("mood-line"):
+    if opts.get("mood-line") or opts.get("head"):
         out += "\n" + r.mood
     if real:
         try:
@@ -138,6 +138,13 @@ def cmd_prompt(opts: dict) -> None:
                 events.append_event("mood", {"mood": r.mood})
         except Exception:
             _debug()
+    if opts.get("head"):
+        # design-t32 3.2: line 4 = the exit badge alone (empty without one), lines 5-6 = the status text
+        badge = ""
+        if r.badge is not None:
+            b = faces.escape_text("[%d]" % r.badge, shell)
+            badge = faces._wrap(b, faces.BADGE_COLOR, shell) if color else b
+        out += "\n" + badge + "\n" + "\n".join(_status_lines(st))
     sys.stdout.write(out)
     sys.stdout.flush()
 
@@ -386,35 +393,35 @@ def _needs_wake() -> bool:
     return st["mood"] != "ok" or st["mood_age"] != 0
 
 
-def _live_output(st: dict, head: list, cols: int, lines: int) -> str:
-    """`status --brief --live` (design-t31 section 2.1): "pglive <width> <hundredths>..." then 8 lines per
-    step, ready for a zsh PROMPT (`%{...%}` around escapes, `%` doubled). "" when it cannot move."""
+def _frames_output() -> str:
+    """`status --frames` (design-t32 section 3.1): "pgframes 1 <sprite width + gap>", then per mood a line
+    "mood <name> <largest shift> <hundredths>..." and 8 lines per step, ready for a zsh PROMPT (`%{...%}` around
+    escapes, `%` doubled; rows 4-5 end with the pad that the text follows). "" when it cannot be drawn."""
     import re
 
     from . import animate, config, sprites
 
     level = sprites.color_level(os.environ)
-    if not level or not config.load_config().get("color", True) or lines < 14:
+    if not level or not config.load_config().get("color", True):
         return ""
     "\u2584".encode(getattr(sys.stdout, "encoding", None) or "ascii")      # UnicodeError: caught by the caller
-    loop = animate.MOVES.get(st["mood"], animate.STILL)
-    width = sprites.SIZE + sprites.GAP + max([len(t) for t in head] or [0]) + max(m[3] for m in loop)
-    if width > cols:
-        return ""
     esc = re.compile("(?:" + sprites.ESC + r"\[[0-9;?]*[A-Za-z])+")
-    steps = animate.steps(st["mood"], level, head)
-    out = ["pglive %d %s" % (width, " ".join(str(d) for d, _l in steps))]
-    for _d, rows in steps:
-        out += [esc.sub(lambda m: "%{" + m.group(0) + "%}", row.replace("%", "%%")) for row in rows]
+    out = ["pgframes 1 %d" % (sprites.SIZE + sprites.GAP)]
+    for mood in animate.MOVES:
+        steps = animate.steps(mood, level, None)
+        out.append("mood %s %d %s" % (mood, max(m[3] for m in animate.MOVES[mood]),
+                                      " ".join(str(d) for d, _l in steps)))
+        for _d, rows in steps:
+            out += [esc.sub(lambda m: "%{" + m.group(0) + "%}", row.replace("%", "%%")) for row in rows]
     return "\n".join(out) + "\n"
 
 
-def cmd_status(animate: bool = False, brief: bool = False, wake: bool = False, live: bool = False,
-               cols: int = 0, lines: int = 0) -> None:
+def cmd_status(animate: bool = False, brief: bool = False, wake: bool = False, frames: bool = False) -> None:
     """Mood, counters, last 5 events as stored, and the file paths. Never raises. Read-only except
     `wake`. `brief`: only the first two lines (with the goblin), for the greeting of a new terminal.
-    `wake` (with `brief`): first make the stored mood fresh (ok, age 0) if it is not; counters stay."""
-    if wake and brief:
+    `wake` (with `brief` or `frames`): first make the stored mood fresh (ok, age 0) if it is not; counters stay.
+    `frames`: the zsh hook's moving goblin, see `_frames_output`."""
+    if wake and (brief or frames):
         try:
             if _needs_wake():
                 _force_and_save("ok", 0)
@@ -427,9 +434,9 @@ def cmd_status(animate: bool = False, brief: bool = False, wake: bool = False, l
 
         st = state.load_state()
         head = _status_lines(st)
-        if brief and live:
+        if frames:
             try:
-                sys.stdout.write(_live_output(st, head, cols, lines))
+                sys.stdout.write(_frames_output())
             except (UnicodeError, LookupError):
                 pass
             return
@@ -841,15 +848,13 @@ def _dispatch_other(argv: list) -> None:
             sp.add_argument("--animate", action="store_true")
             sp.add_argument("--brief", action="store_true")
             sp.add_argument("--wake", action="store_true")
-            sp.add_argument("--live", action="store_true")
-            sp.add_argument("--cols", type=int, default=0)
-            sp.add_argument("--lines", type=int, default=0)
+            sp.add_argument("--frames", action="store_true")
     ns = p.parse_args(argv)
     table = {"pet": cmd_pet, "feed": cmd_feed,
              "sleep": cmd_sleep, "status": cmd_status, "doctor": cmd_doctor}
     fn = table.get(ns.cmd)
     if fn is cmd_status:
-        cmd_status(ns.animate, ns.brief, ns.wake, ns.live, ns.cols, ns.lines)
+        cmd_status(ns.animate, ns.brief, ns.wake, ns.frames)
     elif fn:
         fn()
 

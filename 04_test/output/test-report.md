@@ -1,30 +1,35 @@
-# Test report: T31a (round 20, `build/round-20`)
+# Test report: T32a (branch `build/round-21`)
 
-Verdict: **PASS** (no bugs found). Checked with the real `.venv/bin/goblin` in real zsh (pty, isolated HOME/ZDOTDIR/XDG_*/events file, `greet = true`, `redraw = true`) and a screen model with scrollback. The full suite was not run (another run was going on). New file: `tests/test_t31_acceptance.py` (16 tests, 16 passed, about 60 s; run alone with `.venv/bin/python -m pytest tests/test_t31_acceptance.py`). No production code or other tests touched. After the runs: no ticker or zsh child left.
+Verdict: **PASS** (no bug found). Scope: the real `goblin` in real zsh/bash in a pty, isolated HOME/ZDOTDIR/XDG_*/events file,
+`greet = true`, `redraw = true`, VT screen model with scrollback. The full suite was not run (another run was going on).
+New file: `tests/test_t32_acceptance.py`, 3 tests, 3 passed in 3 runs (about 25 s together), every shell closed and reaped.
+No production code or other tests touched.
 
-| # | Item | Result | Evidence |
-|---|---|---|---|
-| 1 | Six moods move above the first prompt, own loop | pass | `test_each_mood_moves_above_the_first_prompt[ok,happy,love,sad,panic,sleepy]`: a goblin wrapper drops `--wake` so the stored mood shows; header says the mood, two redraws arrive per loop. Note: the screen model ignores colour, sad/sleepy steps differ in colour only, so redraw volume is counted, not shapes. A normal greeting is always `ok` (wake). |
-| 2 | Long command typed while it moves (150 chars, wraps) | pass | `test_long_command_...`: line on screen intact before Enter, `${#x}` prints 150, ticker gone |
-| 3 | After Enter one still goblin on screen and in scrollback | pass | same test, `seq 1 60` pushes it into scrollback: exactly one `mood` picture in scrollback+screen |
-| 4 | Ctrl-C, empty Enter, resize | pass | `test_real_ctrl_c_empty_enter_and_resize_leave_no_ticker`: ticker gone, one picture, next command runs |
-| 5 | Deadline (`idle_minutes = 0.05`) | pass | ad hoc: ticker gone after 2.8 s, one picture, no kids, next command fine |
-| 6 | SIGHUP to the shell | pass | `test_sighup_to_the_shell_leaves_nothing`: ticker pid gone, shell exits |
-| 7 | `ps`: no ticker or zsh child in any case | pass | tests check ticker pid and `pgrep -P`; final `ps` scan clean |
-| 8 | Tab list, Ctrl-R while it moves | pass | ad hoc, real goblin, 3.5 s of frames: list and `i-search` stay, line intact, one picture |
-| 9 | Two-line `PROMPT` + RPROMPT | pass | `test_real_two_line_prompt_...`: goblin above `top-line`, typed line keeps RPROMPT, one picture |
-| 10 | Theme precmd rewriting PROMPT each prompt | pass | prompt stays `NEW> `, no goblin movement; ticker ends at its next step (up to 2.8 s, by design), not at once |
-| 11 | `source` rc and `exec zsh` while it moves | pass | `test_real_source_and_exec_while_it_moves`: no second ticker, command runs |
-| 12 | `greet = false` | pass | `test_greet_off_...`: no greeting, no child |
-| 13 | `NO_COLOR` or 30 columns: still greeting | pass | `test_no_color_or_narrow_...`: `mood` text shown, no ticker, no frame |
-| 14 | bash: greeting as before | pass | `test_bash_still_greets_once_...` (real bash pty): one greeting, no child |
-| 15 | Python 3.9.6, `cli.main([... '--live' ...])` | pass | `test_python39_live_renders_when_available` (`-I`, PYTHONPATH=src, no bytecode): exit 0, output starts `pglive` |
-| 16 | CPU over 20 s idle | pass | shell plus ticker: 0.01 s CPU in 20 s (0.0 %) |
+## Items
 
-## Observations (not bugs)
-- Right after a command's output appears, the shell may still have a short child from the prompt hook; tests wait about 1 s before asserting "no children".
-- A theme that rewrites PROMPT leaves the ticker alive until its next tick (<= 2.8 s), then it stops.
+| Item | Result | Evidence |
+|---|---|---|
+| Long session, 25+ commands: output of 1, 30, 200 lines; `false`; `ls` failure; `goblin pet`; `goblin sleep`; git commit in a temp repo; multi-line `for`; `cat` reading stdin; `less` on a 500-line file and `q`; `sleep 5` + Ctrl-C; Ctrl-C at the prompt; 3 empty Enters; Ctrl-L | pass | at every prompt the screen had one goblin, 8 rows, directly above the cursor row; test `test_real_long_session_...` |
+| Mood right | pass | sad after `false` and after the `ls` failure, love after `goblin pet`, sleepy after `goblin sleep`; Ctrl-C of `sleep 5` leaves the mood unchanged (130 is a signal exit by design, `mood.py`) |
+| None above finished lines, none in scrollback | pass | 200+ lines scrolled; no `mood`, `counters` or half-block text in the recorded scrollback; whole history holds exactly 1 goblin |
+| No small face on finished lines (goblin showing) | pass | regexp for a face at line end over scrollback + screen: no hit |
+| Typing and Up recall exact | pass | 42-char line typed 10 ms apart came back exact; Up gives `false`; Up Up gives the right older command |
+| Ctrl-L | pass | goblin at rows 0-7 (mood row 3), prompt below |
+| Resize narrow then wide | pass | 120 -> 40 cols: goblin dropped, small face back, ticker gone; next prompt at 40: no goblin; back to 120: one goblin, one ticker, one goblin in the whole history |
+| NO_COLOR, short window (12 rows), narrow | pass | small face only, no ticker (manual runs; existing `test_real_goblin_falls_back_...` covers them too) |
+| `redraw = false` | pass | `false` and `goblin pet` print as before: small face on RPROMPT, `[1]` badge, `goblin pet` output with the face, no goblin picture, no ticker |
+| bash unchanged | pass | real bash with the real goblin: printed picture on greeting, on `false` (sad) and on `goblin pet` (love): 3 pictures, small face before the prompt, no child process; test `test_real_bash_keeps_...` |
+| Latency Enter -> new prompt (`:` command, median of 20, 4 alternating runs, a suite was running) | pass (noise) | redraw on 210 / 169 ms, off 232 / 155 ms (min 123-157, max 263-877). Difference is below the noise, no extra cost visible |
+| No zsh child or ticker left after exit | pass | `Term.__exit__` asserts no children; `ps` after the sessions showed nothing from the test dirs |
+| macOS Terminal look, real reflow, other terminals | not checked | the model does not reflow (owner, T32b) |
 
-## Not checked
-- macOS Terminal by eye (T31b), powerlevel10k, tmux, `prompt_subst` themes with `$(...)`.
-- Full suite.
+## Observations (not bugs; for the T32b look)
+
+1. After a resize the goblin is dropped only at the next frame, so up to about 3 s (ok mood blink step) it stays frozen above the prompt
+   (still picture, no small face); the transient on Enter clears it. Measured 3.0 s at 120 -> 40 columns.
+2. With the goblin off (narrow, short, NO_COLOR, redraw off) the small face stays on finished lines, as before T32 (design: "as today").
+3. `pgrep -P` can briefly show a second child right after Enter; the new test waits for exactly one ticker instead of asserting it at once.
+
+## Failures
+
+None. Reproduce the new tests: `.venv/bin/python -m pytest tests/test_t32_acceptance.py -q`

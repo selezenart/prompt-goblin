@@ -377,6 +377,21 @@ Owner wish 2026-12-21 ("Do it"): every time a terminal opens, the goblin moves, 
 - Depends on: T31a.
 - Acceptance: each case has pass/fail; a fail becomes a finding for 02; the owner says keep it, or change decision 1 or 2 of design-t31.
 
+### T32 The goblin always sits above the current prompt and vanishes on Enter (design: `design-t32.md`)
+Owner's decision 2026-12-21 (firm): in zsh the pixel goblin moves above the current prompt, the prompt is redrawn without it on Enter (transient), the small face is hidden while it shows. Replaces T29's printed redraw and T31's first-prompt greeting in zsh; bash unchanged. Branch `build/round-21`.
+
+### T32a Build the transient moving goblin (M)
+- Goal: `goblin status --frames [--wake]` (design-t32 §3.1, replaces `--live`); `goblin prompt --head` (§3.2); the zsh hook composes frames per prompt, shows them in PROMPT, runs the T31 ticker, does the transient on line-finish and `TRAPINT`, re-installs in `line-init`, handles resize, tall buffer, sleepy time, themes and the start of a terminal (§3.3-§3.8, §4); remove the zsh parts listed in §5; stub learns `--frames` and `--head`; `tests/vtscreen.py` gains a scrollback list; `tests/test_t31_live.py` is replaced by `tests/test_t32_transient.py`; README: the `redraw` and `greet` paragraphs for zsh.
+- Owns: `src/prompt_goblin/cli.py` (prompt flag, status arguments, `cmd_status`, `cmd_init` only), `src/prompt_goblin/animate.py`, `src/prompt_goblin/hooks/zsh.sh`, `tests/stub_goblin.sh`, `tests/vtscreen.py`, `tests/test_t31_live.py` (removed or cut down), new `tests/test_t32_transient.py`, T28/T29/T31 acceptance tests only where the zsh behaviour changed by design, `README.md`.
+- Depends on: owner approval of design-t32 (decisions 1-3); T31a (#20). parallel: yes (only task in its round)
+- Acceptance: full suite green, on Python 3.9 too (CI); `goblin prompt` without `--head` and `goblin record` byte for byte unchanged and `tests/test_hotpath.py` green; `bash.sh` unchanged and the bash tests unedited; with the key off the zsh hook calls no `--frames`, starts no ticker and prints as today; every case in design-t32 §6 passes with `set -u` and `set -e` in the rc file; after several commands, Ctrl-C, empty Enter and a multi-line command exactly one goblin (8 rows) is on screen and the recorded scrollback holds none; typed lines, Up and yank-pop are intact; no ticker pid alive 1 s after a stop or exit; the new tests take under 40 s and leave no process running.
+
+### T32b Look at it in macOS Terminal (S, needs-owner: yes)
+- Goal: with `greet = true` and `redraw = true`: (1) new window and tab: the goblin moves above the prompt; (2) run five commands (one failing, one `goblin pet`): one goblin only, on the newest prompt, mood follows; no small face beside it; finished lines show no goblin and no face; (3) scroll back: no goblin pictures; (4) Ctrl-C, empty Enter, a multi-line `for` loop, Ctrl-L, `clear`, `less`/`vim`; (5) resize narrower and wider; a window under 14 lines; (6) the `[n]` badge after a failure; (7) leave it for the sleepy time: "z" face, still; (8) `source ~/.zshrc`, `exec zsh`; (9) Activity Monitor: one `zsh` child at most, none after closing the tab; (10) does typing or opening a terminal feel slower.
+- Owns: `04_test/output/manual-pixels.md` (new section).
+- Depends on: T32a.
+- Acceptance: each case has pass/fail; a fail becomes a finding for 02; the owner keeps it or changes decision 1, 2 or 3 of design-t32.
+
 ---
 
 ## Parallel groups (rounds)
@@ -408,6 +423,8 @@ Owner wish 2026-12-21 ("Do it"): every time a terminal opens, the goblin moves, 
 | 24 | owner: T30b, before the merge | T30 kept, changed or dropped |
 | 25 | T31a (after the owner approves `design-t31.md`; branch `build/round-20`, stacked on `build/round-19`) | 03 review + 04 test |
 | 26 | owner: T31b, before the merge | T31 accepted |
+| 27 | T32a (after the owner approves `design-t32.md`; branch `build/round-21`) | 03 review + 04 test |
+| 28 | owner: T32b, before the merge | T32 accepted |
 
 File ownership check: `cli.py` is owned by T01 → T06 → T11 → T15 → T19, which are in different rounds. `zsh.sh` is owned by T07 → T10. `LICENSE` is owned by T01 → T09. No two tasks in the same round own the same file. T13, T14, T16 and T17 only depend on T01/T05, so they are pulled forward where they are free. Their milestone *acceptance* still happens in its milestone round.
 

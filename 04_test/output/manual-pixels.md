@@ -28,3 +28,7 @@ drew the love goblin once, `goblin sleep` the sleepy one with the new "z". Resul
 works"). The owner then asked for the goblin to be replaced in place instead of a new picture (next round).
 
 Not looked at yet: the wake-up greeting in a new window (needs the installed version), bash, tmux.
+
+## T32b: goblin above the current prompt (2026-12-22)
+The owner got the trial commands for the repo version and the list of what to expect, and answered "Push and open PR". No details
+of the look were given. Not looked at: Linux, tmux, real zsh plugins.
