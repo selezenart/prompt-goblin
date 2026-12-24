@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import os
 
+SIZE = 16
 INK, WHITE, MUTE = "#1b1424", "#ffffff", "#b9a9c6"
 
 FIXED = (
@@ -32,7 +33,9 @@ FACES = {
               (6, 10, 4, 2, INK)),
     "sleepy": ((5, 7, 2, 1, INK), (9, 7, 2, 1, INK), (7, 10, 2, 1, INK),
                (13, 0, 2, 1, MUTE), (14, 1, 1, 1, MUTE), (14, 2, 2, 1, MUTE)),
-    "love": ((5, 6, 2, 2, "#ff5d73"), (9, 6, 2, 2, "#ff5d73"), (7, 10, 2, 1, INK), (7, 9, 1, 1, INK)),
+    "love": ((4, 5, 1, 1, "#ff5d73"), (6, 5, 1, 1, "#ff5d73"), (4, 6, 3, 1, "#ff5d73"), (5, 7, 1, 1, "#ff5d73"),
+             (9, 5, 1, 1, "#ff5d73"), (11, 5, 1, 1, "#ff5d73"), (9, 6, 3, 1, "#ff5d73"), (10, 7, 1, 1, "#ff5d73"),
+             (7, 10, 2, 1, INK), (6, 9, 1, 1, INK), (9, 9, 1, 1, INK)),
     "snort": ((6, 7, 1, 1, INK), (9, 5, 3, 3, WHITE), (10, 6, 1, 1, INK), (7, 10, 2, 1, INK),
               (13, 9, 1, 1, MUTE), (14, 8, 1, 1, MUTE)),
 }
@@ -55,12 +58,29 @@ TERMINAL_FACES = {
                (13, 0, 2, 2, MUTE), (14, 2, 2, 2, MUTE)),
 }
 
+# The garden glance (T35): wide eyes with the pupils on the plant's side, the mouth one pixel that way. Drawn looking
+# right; left is the mirror image. The eyes fill whole cells (rows 6-7), so they need no half block.
+_LOOK = ((5, 6, 3, 2, WHITE), (9, 6, 3, 2, WHITE), (6, 6, 2, 2, INK), (10, 6, 2, 2, INK))
+_GLANCE = {
+    "happy": _LOOK + ((7, 10, 4, 1, INK), (6, 9, 1, 1, INK), (11, 9, 1, 1, INK)),
+    "worry": _LOOK + ((7, 10, 4, 1, INK), (6, 11, 1, 1, INK), (11, 11, 1, 1, INK)),
+    "ok": _LOOK + ((8, 10, 2, 1, INK),),
+}
+
+
+def _mirror(face):
+    return tuple((SIZE - x - w, y, w, h, c) for x, y, w, h, c in face)
+
+
+for _kind, _face in _GLANCE.items():
+    TERMINAL_FACES["glance_%s_right" % _kind] = _face
+    TERMINAL_FACES["glance_%s_left" % _kind] = _mirror(_face)
+
 XTERM = {
     "#8fd14f": 113, "#a6e25b": 149, "#6aa33a": 71, "#c6f04a": 191, "#5b3f7a": 54,
     "#1b1424": 234, "#ffffff": 231, "#7fd4ff": 117, "#ff5d73": 203, "#b9a9c6": 146,
 }
 
-SIZE = 16
 GAP = 2
 TEXT_ROWS = (3, 4)   # 0-based sprite rows that carry the mood and counters lines
 ESC = "\x1b"

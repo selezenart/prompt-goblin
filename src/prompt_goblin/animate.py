@@ -22,6 +22,12 @@ MOVES = {
     "panic": ((1, None, 0, 0), (1, None, 0, 1)),
     "sleepy": ((8, None, 0, 0), (5, LIDS, 0, 0)),
 }
+# The garden glance (T35): he hops when the plant grew, and blinks (same mouth) when it wilted or for anything else.
+for _side in ("right", "left"):
+    MOVES["glance_happy_" + _side] = HOP
+    for _kind in ("worry", "ok"):
+        _name = "glance_%s_%s" % (_kind, _side)
+        MOVES[_name] = ((9, None, 0, 0), (1, LIDS[:2] + sprites.TERMINAL_FACES[_name][4:], 0, 0))
 UP = "\r" + sprites.ESC + "[%dA" % HEIGHT
 CLEAR_EOL = sprites.ESC + "[K"
 HIDE, SHOW = sprites.ESC + "[?25l", sprites.ESC + "[?25h"

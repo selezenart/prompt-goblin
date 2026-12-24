@@ -39,7 +39,7 @@ Eyes and mouth (fill `#1b1424` unless noted):
 | sad | `(; _ ;)` | (5,7,2,1) (9,7,2,1), tear (5,8,1,2) `#7fd4ff` | (6,10,4,1) (5,11,1,1) (10,11,1,1) |
 | panic | `(O _ O)!` | white (4,5,3,3) (9,5,3,3), pupils (5,6,1,1) (10,6,1,1) | (6,10,4,2) |
 | sleepy | `(- . -) z` | (5,7,2,1) (9,7,2,1) | (7,10,2,1); a "z" at (12,3), size 3, `--mute` |
-| love | `(^ 3 ^)~` | (5,6,2,2) (9,6,2,2) `#ff5d73` | (7,10,2,1) (7,9,1,1) |
+| love | `(^ 3 ^)~` | hearts (4,5,1,1) (6,5,1,1) (4,6,3,1) (5,7,1,1) (9,5,1,1) (11,5,1,1) (9,6,3,1) (10,7,1,1) `#ff5d73` | (7,10,2,1) (6,9,1,1) (9,9,1,1) |
 
 The CLI also has `snort` `(o . O)*snort*`, which the design has no sprite for: T24 must add one
 (e.g. one big eye, one small) in the same style.
