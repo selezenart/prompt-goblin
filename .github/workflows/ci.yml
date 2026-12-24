@@ -1,13 +1,10 @@
 name: CI
 
-# Minutes budget (private repo): macOS minutes count 10x Linux minutes.
-# - Pull requests and pushes to main: Linux only (Python 3.9 and 3.12).
-# - macOS (incl. the real /bin/bash 3.2) only when started by hand: Actions tab -> CI -> Run workflow.
-#   The owner's local runs before every push are on macOS, so they cover it day to day.
+# Started by hand only: Actions tab -> CI -> Run workflow. This is a private repo and its Actions minutes are not paid for,
+# so an automatic run is refused before it starts and leaves a red check that says nothing about the code.
+# The full suite runs locally on macOS before every push; Linux runs in local containers when a change needs it.
+# To switch automatic checks on again, add `push: branches: [main]` and `pull_request:` below.
 on:
-  push:
-    branches: [main]
-  pull_request:
   workflow_dispatch:
     inputs:
       macos:
