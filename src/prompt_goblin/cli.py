@@ -106,20 +106,21 @@ def cmd_prompt(opts: dict) -> None:
                        bool(opts.get("rmrf")))
     r = mood.step(st["mood"], st["mood_age"], cmd, idle_s, cfg)
     real = cmd is not None and cmd.w1 != "goblin" and cmd.exit_code not in mood.SIGNAL_EXITS
-    display = r.display
+    display, glanced = r.display, False
     now = time.time()
     if real and cfg_d.get("garden_glance", True):
         try:
-            display, _ = _apply_glance(st, display, cfg_d, opts.get("tty"), now, state, mood)
+            display, glanced = _apply_glance(st, display, cfg_d, opts.get("tty"), now, state, mood)
         except Exception:
             _debug()
-            display = r.display
+            display, glanced = r.display, False
     color = bool(cfg_d.get("color", True)) and not os.environ.get("NO_COLOR")
     seg = faces.render(display, r.badge, shell, color)
     plain = faces.render_plain(display, r.badge)
     out = seg + "\n" + plain
     if opts.get("mood-line") or opts.get("head"):
-        out += "\n" + r.mood
+        # --head: the moving goblin looks at the plant too (T35); bash compares --mood-line, so it stays the stored mood
+        out += "\n" + (display if glanced and opts.get("head") else r.mood)
     if real:
         try:
             c = st["counters"]

@@ -8,7 +8,7 @@ It also writes a small shared event log (see "Event contract v1" below) that oth
 
 ## Install
 
-You need Python 3.9 or newer and zsh or bash.
+You need Python 3.9 or newer and zsh or bash. Download the `.whl` file from the [latest release](https://github.com/selezenart/prompt-goblin/releases/latest) and run `pipx install <file>`, or clone this repo and run `pipx install .` in it as below.
 
 ### macOS
 
@@ -144,7 +144,7 @@ Environment: `GOBLIN_PLACEMENT=default|none` (set before the `eval`), `NO_COLOR`
 
 ## Garden glance
 
-When commit-garden (v1.1 or newer) grows or wilts its plant, it writes a `garden` event to the shared log. The next time you run a command, the goblin looks toward the plant for one prompt: happy (`( ^ v ^)`) when it grew, worried (`( o ~ o)`) when it wilted, plain otherwise. Then the usual mood comes back. A snort, a sad face or a panic comes first, and the glance waits for the next calm prompt.
+When commit-garden (v1.1 or newer) grows or wilts its plant, it writes a `garden` event to the shared log. The next time you run a command, the goblin looks toward the plant for one prompt: happy (`( ^ v ^)`) when it grew, worried (`( o ~ o)`) when it wilted, plain otherwise. The moving pixel goblin (zsh, `redraw = true`) does the same with his eyes and mouth. Then the usual mood comes back. A snort, a sad face or a panic comes first, and the glance waits for the next calm prompt.
 
 - Left or right is worked out from where your terminal window is and where the plant is. When the window position is unknown, the goblin looks to `plant_side` (`"right"` by default).
 - Privacy: nothing leaves your machine. Window positions stay in the 0700 state folder, and the only new thing a hook passes to goblin is your terminal device name (for example `/dev/ttys003`), which `ps` already shows.

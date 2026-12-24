@@ -64,7 +64,9 @@ def test_frames_format_six_moods_wrapping_pad_and_wake(tmp_path):
     r = frames(tmp_path, "--wake")
     head, res = parse_frames(r.stdout)
     assert head == ["pgframes", "1", str(sprites.SIZE + sprites.GAP)]
-    assert list(res) == ["ok", "happy", "love", "sad", "panic", "sleepy"] == list(animate.MOVES)
+    assert list(res) == list(animate.MOVES)
+    assert list(res)[:6] == ["ok", "happy", "love", "sad", "panic", "sleepy"]
+    assert all(m.startswith("glance_") for m in list(res)[6:])         # T35
     for mood, (right, ds, steps) in res.items():
         loop = animate.MOVES[mood]
         assert right == max(m[3] for m in loop)
