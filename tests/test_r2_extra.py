@@ -37,9 +37,10 @@ def test_ci_workflow_details():
 
 
 def test_ci_macos_only_on_demand():
-    """macOS minutes cost 10x: PRs and main pushes run Linux only; macOS only via workflow_dispatch."""
+    """Nothing starts by itself (no paid minutes: automatic runs only left red checks); macOS only when asked for."""
     t = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
-    assert "workflow_dispatch:" in t
+    on = t[t.index("\non:\n") + 5:t.index("\npermissions:")]
+    assert [l.strip() for l in on.splitlines() if l.startswith("  ") and l[2] != " "] == ["workflow_dispatch:"], on
     mac = t[t.index("\n  macos:"):]
     ifs = [l.strip() for l in mac.split("steps:")[0].splitlines() if l.strip().startswith("if:")]
     assert ifs == ["if: github.event_name == 'workflow_dispatch' && inputs.macos"], ifs
