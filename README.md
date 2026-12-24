@@ -6,8 +6,6 @@ A tiny goblin face in your shell prompt. It is happy when commands work, sulks w
 
 It also writes a small shared event log (see "Event contract v1" below) that other "useless friends" tools, such as commit-garden, can read. It never touches the network.
 
-> Status: work in progress. Everything below describes the planned v1 behaviour.
-
 ## Install
 
 You need Python 3.9 or newer and zsh or bash.
