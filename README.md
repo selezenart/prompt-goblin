@@ -6,8 +6,6 @@ A tiny goblin face in your shell prompt. It is happy when commands work, sulks w
 
 It also writes a small shared event log (see "Event contract v1" below) that other "useless friends" tools, such as commit-garden, can read. It never touches the network.
 
-> Status: early version (0.1.1). Developed on macOS with zsh; the tests also cover bash and can run on Linux.
-
 ## Install
 
 You need Python 3.9 or newer and zsh or bash. Download the `.whl` file from the [latest release](https://github.com/selezenart/prompt-goblin/releases/latest) and run `pipx install <file>`, or clone this repo and run `pipx install .` in it as below.
